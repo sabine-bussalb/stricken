@@ -231,18 +231,30 @@ export function suggestSteps(lines) {
 // „Größe 48/50, 52/54 und 56/58“ → ['48/50', '52/54', '56/58']
 export function detectSizes(lines) {
   const all = lines.map((l) => clean(l.text)).join(' ');
-  const m = all.match(/Gr(?:ö|oe)(?:ß|ss)en?:?\s+((?:[\dA-Z][\w/]*)(?:\s*(?:,|und|\(|\)|-|–|bis)\s*(?:[\dA-Z][\w/]*))+)/);
+  // Nur echte Größen: 38, 48/50, S, M, XL, S/M … (nicht das nächste Wort wie „Material“)
+  const tok = '(?:\\d{1,3}(?:/\\d{1,3})?|X{0,3}S|M|X{0,4}L)(?:/(?:X{0,3}S|M|X{0,4}L))?(?![\\wäöüßÄÖÜ])';
+  const sep = '\\s*(?:,|und|\\(|\\)|-|–|bis)?\\s*\\(?\\s*';
+  const re = new RegExp(`Gr(?:ö|oe)(?:ß|ss)en?:?\\s+(${tok}(?:${sep}${tok})+)`);
+  const m = all.match(re);
   if (!m) return null;
-  const list = m[1].split(/\s*(?:,|und|\(|\)|-|–|bis)\s*/).map((x) => x.trim()).filter(Boolean);
-  return list.length >= 2 && list.length <= 8 ? list : null;
+  const list = m[1].match(new RegExp(tok, 'g'));
+  return list && list.length >= 2 && list.length <= 8 ? list : null;
 }
 
-// „149 (161 - 173) M“ → bei Größe 2: „161 M“
+// „149 (161 - 173) M“ oder „149 (161) 173 M“ → bei Größe 2: „161 M“
+const SIZE_GROUP = /(\d+(?:,\d+)?x?)\s*\(\s*(\d+(?:,\d+)?x?(?:\s*[-–]\s*\d+(?:,\d+)?x?)*)\s*\)((?:\s+\d+(?:,\d+)?x?(?:\s*\(\s*\d+(?:,\d+)?x?\s*\)\s+\d+(?:,\d+)?x?)*)?)/g;
 export function applySize(text, i, n) {
   if (i == null || i < 0 || !n) return text;
-  return text.replace(/(\d+(?:,\d+)?x?)\s*\(\s*(\d+(?:,\d+)?x?(?:\s*[-–]\s*\d+(?:,\d+)?x?)*)\s*\)/g, (all, a, inner) => {
-    const vals = [a, ...inner.split(/\s*[-–]\s*/)];
-    return vals.length === n ? vals[i] : all;
+  return text.replace(SIZE_GROUP, (all, a, inner, rest) => {
+    const base = [a, ...inner.split(/\s*[-–]\s*/)];
+    if (base.length === n) return base[i] + rest;          // „149 (161 - 173)“
+    if (base.length === 2 && rest.trim()) {                 // „149 (161) 173“
+      const vals = [...base, ...rest.trim().split(/[\s()]+/).filter(Boolean)];
+      // „3 (4) 5x“: das „x“ steht nur am Ende, gilt aber für alle Werte
+      const x = vals.some((v) => /x$/.test(v)) ? 'x' : '';
+      if (vals.length === n) return vals[i].replace(/x$/, '') + x;
+    }
+    return all;
   });
 }
 

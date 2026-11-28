@@ -614,3 +614,7 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
   .overlay { padding: 12px; }
   .modal-body { padding: 8px 16px 14px; }
 }
+
+.log-hint.warn { background: #FFF1D6; color: #7A4B00; }
+.shape-card.unsure { border-color: #E8B04A; }
+.warn-chip { background: #FFF1D6; color: #7A4B00; }

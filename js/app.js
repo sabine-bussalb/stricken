@@ -4,6 +4,7 @@ import { keepAwake } from './wakelock.js';
 import { Viewer, forgetPdf, getDoc } from './viewer.js';
 import { pdfLines, textLines, suggestSteps, stepFromText, detectSizes, stepForSize } from './extract.js';
 import { buildBackup, readBackup, restoreBackup } from './backup.js';
+import { parseShaping, stepText, logDelta } from './shaping.js';
 import {
   uid, esc, num, fmt, fmtDate, clamp, cmFromRows, rowsFromCm, rowsPerCm, reminderLabel, nextReminder,
   stepProgress, storeFile, fileUrl, deleteFile, pickFiles, shrinkImage, modal, confirmBox, promptBox,
@@ -911,7 +912,7 @@ function renderKnit(p) {
         break;
       }
       case 'shape-all': shapeAllDialog(p, part, false, renderCounter); break;
-      case 'shape-size': p.patternSize = +b.dataset.size; save(p); renderCounter(); break;
+      case 'shape-size': p.patternSize = +b.dataset.size; save(p); toast(`${p.patternSize + 1}. Größe gewählt. Gilt für alle Schritte dieses Projekts.`); renderCounter(); break;
       case 'log-all': go(`#/projekt/${p.id}/fahrplan`); break;
       case 'stitches': if (await stitchDialog(p, part)) renderCounter(); break;
       case 'step-done': {
@@ -1158,8 +1159,6 @@ const LOG_VERB = { ab: 'abgenommen', zu: 'zugenommen', kette: 'abgekettet' };
 const LOG_LAST = { ab: 'Letzte Abnahme', zu: 'Letzte Zunahme', kette: 'Letztes Abketten' };
 
 const logOf = (part) => part.log || (part.log = []);
-// Wie viele Maschen ändert ein Eintrag? Beidseitig zählt doppelt.
-const logDelta = (e) => (e.kind === 'zu' ? 1 : e.kind === 'ab' || e.kind === 'kette' ? -1 : 0) * (e.count || 0) * (e.both ? 2 : 1);
 function stitchCount(part) {
   if (part.stitchStart === null || part.stitchStart === undefined) return null;
   return logOf(part).reduce((a, e) => a + logDelta(e), part.stitchStart);
@@ -1389,86 +1388,10 @@ async function editLogEntry(p, part, id) {
   return false;
 }
 
-// ---------- Ablauf aus der Anleitung lesen ----------
-// „beids. 1x 8 M abk. = 145 M, dann in jeder 2. R 2x 4 M und 6x 1 M abk.“
-// → einzelne Ereignisse mit relativer Reihe, Art und Maschenzahl.
-
-// Mehrere Größen im Text („8 (9 - 10) M“) → Wert für Größe i
-function sizeGroups(text) {
-  const m = text.match(/(\d+)\s*\(\s*(\d+(?:\s*[-–]\s*\d+)*)\s*\)/);
-  return m ? 1 + m[2].split(/\s*[-–]\s*/).length : 0;
-}
-function pickSize(text, i) {
-  return text.replace(/(\d+(?:,\d+)?x?)\s*\(\s*(\d+(?:,\d+)?x?(?:\s*[-–]\s*\d+(?:,\d+)?x?)*)\s*\)/g, (all, a, inner) => {
-    const vals = [a, ...inner.split(/\s*[-–]\s*/)];
-    return vals[i] !== undefined ? vals[i] : all;
-  });
-}
-const stepText = (st) => (st ? (st.desc && st.desc.length >= (st.title || '').replace(/\s*…$/, '').length ? st.desc : `${st.title || ''} ${st.desc || ''}`) : '');
-
-const SHAPE_RE = /(beids\.?|beidseitig\w*|an beiden seiten|an jeder seite)|(?:in\s+)?jede[rn]?\s+(?:(\d+)\.\s*)?(?:r\b|reihe\b|rd\b|runde\b)|alle\s+(\d+)\s*(?:r\b|reihen\b|rd\b|runden\b)|(\d+)\s*[x×]\s*(\d+)\s*m(?:aschen)?\b|=\s*(\d+)\s*m(?:aschen)?\b|(\d+)\s*m(?:aschen)?\.?(?=\s+(?:abk|abn|zun|aufn|abzun|zus))|\b(abk\w*|abn\w*|abzun\w*|zun\w*|aufn\w*|zus\.|zusammenstr\w*)/gi;
-
-function parseShaping(p, st) {
-  if (!st) return null;
-  let text = stepText(st);
-  const n = sizeGroups(text);
-  if (n) {
-    if (p.patternSize === null || p.patternSize === undefined || p.patternSize >= n) return { needSize: n };
-    text = pickSize(text, p.patternSize);
-  }
-  let both = false;
-  let every = null;
-  const groups = [];
-  const marks = [];
-  for (const m of text.matchAll(SHAPE_RE)) {
-    if (m[1]) both = true;
-    else if (m[0].match(/^(?:in\s+)?jede/i)) every = m[2] ? +m[2] : 1;
-    else if (m[3]) every = +m[3];
-    else if (m[4]) groups.push({ times: +m[4], count: +m[5], every, both, kind: null });
-    else if (m[6]) marks.push({ at: groups.length, value: +m[6] });
-    else if (m[7]) groups.push({ times: 1, count: +m[7], every, both, kind: null });
-    else if (m[8]) {
-      const w = m[8].toLowerCase();
-      const kind = /^abk/.test(w) ? 'kette' : /^(zun|aufn)/.test(w) ? 'zu' : 'ab';
-      groups.forEach((g) => { if (!g.kind) g.kind = kind; });
-    }
-  }
-  const gs = groups.filter((g) => g.kind && g.times > 0 && g.times <= 60 && g.count > 0);
-  if (!gs.length && !marks.length) return null;
-
-  // Ereignisse erzeugen. Abketten geht nur am Reihenanfang: beidseitig = erst die eine
-  // Seite (Reihe r), dann die andere (Reihe r+1). Abnahmen/Zunahmen beidseitig = in einer Reihe.
-  const events = [];
-  const sides = { A: -1, B: -1 }; // letzte relative Reihe je Seite (0-basiert)
-  let pos = -1;
-  gs.forEach((g, gi) => {
-    for (let k = 0; k < g.times; k++) {
-      const step = g.every || 2;
-      if (g.kind === 'kette' && g.both) {
-        const a = sides.A < 0 ? 0 : sides.A + step;
-        sides.A = a; sides.B = a + 1;
-        events.push({ row: a + 1, kind: 'kette', count: g.count, both: false, g: gi });
-        events.push({ row: a + 2, kind: 'kette', count: g.count, both: false, g: gi });
-        pos = a + 1;
-      } else {
-        pos = pos < 0 ? 0 : pos + (g.every || (g.kind === 'kette' ? 2 : 2));
-        events.push({ row: pos + 1, kind: g.kind, count: g.count, both: g.both && g.kind !== 'kette', g: gi });
-      }
-    }
-  });
-  events.sort((x, y) => x.row - y.row);
-  // Soll-Maschenzahl: aus dem ersten „= N M“ zurückrechnen
-  const gDelta = (g) => logDelta({ kind: g.kind, count: g.count * g.times, both: g.both });
-  let before = null;
-  if (marks.length) before = marks[0].value - groups.slice(0, marks[0].at).filter((g) => gs.includes(g)).reduce((a, g) => a + gDelta(g), 0);
-  const after = before !== null ? before + gs.reduce((a, g) => a + gDelta(g), 0) : null;
-  return { events, before, after: after !== null ? after : (marks.length ? marks[marks.length - 1].value : null) };
-}
-
 // Kompatibel zu früher: Soll vorher/nachher
 function stepStitches(p, st) {
   const r = parseShaping(p, st);
-  return r && !r.needSize && r.after !== null ? { after: r.after, before: r.before } : null;
+  return r && !r.needSize && !r.unsure && r.after !== null ? { after: r.after, before: r.before } : null;
 }
 
 // Stand des Ablaufs für den aktuellen Schritt eines Teils
@@ -1477,7 +1400,8 @@ function shapingState(p, part) {
   if (!step) return null;
   const sh = parseShaping(p, step);
   if (!sh) return null;
-  if (sh.needSize) return { step, nr: part.steps.indexOf(step) + 1, needSize: sh.needSize };
+  if (sh.needSize) return { step, nr: part.steps.indexOf(step) + 1, needSize: sh.needSize, sample: sh.sample };
+  if (sh.unsure) return { step, nr: part.steps.indexOf(step) + 1, unsure: sh.unsure };
   if (!sh.events.length) return null;
   const done = logOf(part).filter((e) => e.stepId === step.id && sh.events[e.ev]);
   const doneIdx = new Set(done.map((e) => e.ev));
@@ -1497,11 +1421,18 @@ function shapeCardHtml(p, part) {
   const st = shapingState(p, part);
   if (!st) return '';
   const rw = rowWord(part);
+  if (st.unsure) {
+    return `<div class="card shape-card unsure">
+      <div class="rem-head">${icon('list')}<span>Schritt ${st.nr}</span></div>
+      <div class="log-hint warn">⚠ Diesen Schritt kann die App nicht sicher in Reihen aufteilen. ${esc(st.unsure)}</div>
+      <p class="shape-sub">Bitte nach der Anleitung stricken und mit „Notieren“ beim Zähler selbst eintragen.</p>
+    </div>`;
+  }
   if (st.needSize) {
     return `<div class="card shape-card">
       <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span></div>
-      <p class="shape-sub">Die Anleitung nennt hier ${st.needSize} Größen. Welche strickst du (von links nach rechts gezählt)?</p>
-      <div class="chips">${Array.from({ length: st.needSize }, (_, k) => `<button class="chip" data-c="shape-size" data-size="${k}">${k + 1}. Größe</button>`).join('')}</div>
+      <p class="shape-sub">Die Anleitung nennt hier ${st.needSize} Größen${p.size ? ` (in deinem Projekt steht Größe ${esc(p.size)})` : ''}. Welche strickst du? Die Zahl in Klammern ist die erste Angabe aus diesem Schritt.</p>
+      <div class="chips">${Array.from({ length: st.needSize }, (_, k) => `<button class="chip" data-c="shape-size" data-size="${k}">${k + 1}. Größe (${esc(st.sample[k])})</button>`).join('')}</div>
     </div>`;
   }
   const total = st.sh.events.length;
@@ -1540,7 +1471,9 @@ function shapeCardHtml(p, part) {
 // Kleiner Knopf im Fahrplan beim aktuellen Schritt
 function shapeChipHtml(p, part) {
   const st = shapingState(p, part);
-  if (!st || st.needSize) return '';
+  if (!st) return '';
+  if (st.unsure) return `<span class="rem-chip warn-chip">⚠ <span>Kein Ablauf: ${esc(st.unsure)}</span></span>`;
+  if (st.needSize) return `<span class="rem-chip warn-chip">${icon('list')}<span>Ablauf: bitte im Stricken-Bildschirm die Größe wählen</span></span>`;
   const total = st.sh.events.length;
   const nums = st.sh.before !== null ? ` · ${st.sh.before} → ${st.sh.after} M` : '';
   return `<button type="button" class="rem-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: ${st.done}/${total} notiert${nums}</span></button>`;
@@ -1549,7 +1482,7 @@ function shapeChipHtml(p, part) {
 // Ein Ereignis des Ablaufs abhaken: wird sofort ins Protokoll eingetragen (ohne Fenster)
 async function shapeMark(p, part, i) {
   const st = shapingState(p, part);
-  if (!st || st.needSize || !st.sh.events[i]) return null;
+  if (!st || st.needSize || st.unsure || !st.sh.events[i]) return null;
   if (logOf(part).some((e) => e.stepId === st.step.id && e.ev === i)) return null;
   const ev = st.sh.events[i];
   const row = st.planned(i);
@@ -1576,7 +1509,7 @@ async function shapeUnmark(p, part, stepId, i) {
 
 function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
   const st0 = shapingState(p, part);
-  if (!st0 || st0.needSize) return;
+  if (!st0 || st0.needSize || st0.unsure) return;
   const listHtml = () => {
     const st = shapingState(p, part);
     const doneIdx = new Set(logOf(part).filter((e) => e.stepId === st.step.id).map((e) => e.ev));

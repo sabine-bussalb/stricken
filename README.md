@@ -20,6 +20,14 @@ Läuft im Safari und als App auf dem Home-Bildschirm, auch offline. **Alle Daten
 
 ## Für Änderungen an der App
 
+Die Umrechnung von Strick-Anweisungen in einen Ablauf (z. B. „beids. 1x 8 M abk. = 145 M, dann in jeder 2. R …“) wird mit festen Beispielen geprüft. Vor jeder Änderung daran ausführen:
+
+```
+node tests/ablauf.test.mjs
+```
+
+Neue Formulierungen aus Anleitungen dort ergänzen. Grundsatz: Lieber „unsicher“ melden als falsch rechnen.
+
 Nach jeder Änderung in `sw.js` die Zeile `const VERSION = 'stricken-v1';` hochzählen (v2, v3 …), damit das iPad die neue Version lädt. Die App muss danach ein- bis zweimal neu geöffnet werden.
 
 Verwendet: [pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0), Schrift [Nunito](https://fonts.google.com/specimen/Nunito) (SIL OFL).

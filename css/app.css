@@ -587,14 +587,24 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .shape-card .log-hint { margin-top: 10px; }
 .shape-card .btn-row { margin-top: 12px; }
 .shape-card .btn-row .btn.primary { flex: 1; }
-.shape-list { list-style: none; padding: 0; margin: 0; }
-.shape-list li { display: flex; gap: 10px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line); }
-.shape-list li .n { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--sand); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; }
-.shape-list li.done { color: var(--muted); }
-.shape-list li.done .n { background: var(--accent); color: #fff; }
-.shape-list li.next { font-weight: 800; color: var(--accent); }
-.shape-list li span:nth-child(2) { flex: 1; }
-.shape-list li .after { color: var(--muted); font-weight: 700; font-variant-numeric: tabular-nums; }
+.shape-list { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.shape-row {
+  display: flex; gap: 12px; align-items: center; width: 100%; min-height: 56px; padding: 8px 14px;
+  border: 1.5px solid var(--line); border-radius: var(--radius-s); background: #fff; text-align: left; cursor: pointer;
+  font-size: 17px; transition: background .15s;
+}
+.shape-row .n { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--sand); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; }
+.shape-row .n .ic { width: 20px; height: 20px; stroke-width: 3; }
+.shape-row .t { flex: 1; min-width: 0; }
+.shape-row .after { flex: none; color: var(--muted); font-weight: 700; font-variant-numeric: tabular-nums; }
+.shape-row.next { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-light); font-weight: 800; }
+.shape-row.next .n { background: var(--accent); color: #fff; }
+.shape-row.done { background: #E3F0E5; border-color: #9CC7A4; color: #2F6B3A; }
+.shape-row.done .n { background: #2F6B3A; color: #fff; }
+.shape-row.done .after { color: #2F6B3A; }
+.shape-row:active { transform: scale(.99); }
+.shape-tip { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-s); background: #E3F0E5; color: #2F6B3A; font-weight: 700; }
+.shape-tip .ic { color: #2F6B3A; margin-top: 2px; }
 
 .shape-chip { border: 1.5px solid var(--accent); background: var(--accent-light); color: var(--accent-dark); cursor: pointer; min-height: 40px; }
 @media (max-width: 640px) {

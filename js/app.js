@@ -904,8 +904,13 @@ function renderKnit(p) {
       case 'rep-minus': part.repeat.current = Math.max(0, part.repeat.current - 1); save(p); renderCounter(); break;
       case 'rep-edit': await repeatDialog(p, part); renderCounter(); break;
       case 'log-add': if (await addLogEntry(p, part)) renderCounter(); break;
-      case 'shape-log': if (await shapeLog(p, part)) renderCounter(); break;
-      case 'shape-all': shapeAllDialog(p, part); break;
+      case 'shape-log': {
+        const st = shapingState(p, part);
+        const msg = st && st.next >= 0 ? await shapeMark(p, part, st.next) : null;
+        if (msg) { toast(msg); renderCounter(); }
+        break;
+      }
+      case 'shape-all': shapeAllDialog(p, part, false, renderCounter); break;
       case 'shape-size': p.patternSize = +b.dataset.size; save(p); renderCounter(); break;
       case 'log-all': go(`#/projekt/${p.id}/fahrplan`); break;
       case 'stitches': if (await stitchDialog(p, part)) renderCounter(); break;
@@ -1080,7 +1085,7 @@ function renderPlan(p) {
       if (j >= 0 && j < part.steps.length) { [part.steps[i], part.steps[j]] = [part.steps[j], part.steps[i]]; save(p); renderLeft(); }
       return;
     }
-    if (t.closest('[data-shape]')) { shapeAllDialog(p, part, true); return; }
+    if (t.closest('[data-shape]')) { shapeAllDialog(p, part, true, renderLeft); return; }
     const se = t.closest('[data-sedit]');
     if (se && !sorting) {
       const s = part.steps.find((x) => x.id === se.dataset.sedit);
@@ -1512,7 +1517,10 @@ function shapeCardHtml(p, part) {
   const row = st.planned(st.next);
   let status = '';
   let due = false;
-  if (part.mode !== 'cm') {
+  // Zählt sie die Reihen gar nicht mit (Zähler hinter dem Abgehakten)? Dann kein Hinweis.
+  const doneRows = logOf(part).filter((e) => e.stepId === st.step.id && e.row != null).map((e) => e.row);
+  const counting = !doneRows.length || (part.rows || 0) + 1 >= Math.max(...doneRows);
+  if (part.mode !== 'cm' && counting) {
     const diff = row - ((part.rows || 0) + 1);
     if (diff === 0) { status = `Jetzt dran: am Anfang dieser ${rw}`; due = true; }
     else if (diff > 0) status = `Noch ${diff} ${rowWord(part, diff !== 1)} bis dahin`;
@@ -1524,7 +1532,7 @@ function shapeCardHtml(p, part) {
     <div class="shape-next">${rw} ${row}: ${evVerb(ev)}</div>
     <div class="shape-sub">${ev.kind === 'kette' ? `am Anfang der ${rw}` : 'laut Anleitung'}${exp}</div>
     ${status ? `<div class="log-hint ${due ? 'due' : ''}">${status}</div>` : ''}
-    <div class="btn-row"><button class="btn primary big" data-c="shape-log">${icon('clip')}<span>Notieren</span></button>
+    <div class="btn-row"><button class="btn primary big" data-c="shape-log">${icon('check')}<span>Erledigt</span></button>
       <button class="btn big" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>
   </div>`;
 }
@@ -1538,42 +1546,69 @@ function shapeChipHtml(p, part) {
   return `<button type="button" class="rem-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: ${st.done}/${total} notiert${nums}</span></button>`;
 }
 
-// Nächstes Ereignis des Ablaufs notieren (Fenster ist vorausgefüllt)
-async function shapeLog(p, part) {
+// Ein Ereignis des Ablaufs abhaken: wird sofort ins Protokoll eingetragen (ohne Fenster)
+async function shapeMark(p, part, i) {
   const st = shapingState(p, part);
-  if (!st || st.needSize || st.next < 0) return false;
-  const ev = st.sh.events[st.next];
-  const row = part.mode === 'cm' ? rowsFromCm(p, part.cm || 0) : st.planned(st.next);
-  const c = row != null ? cmFromRows(p, row) : null;
-  const e = { id: uid(), kind: ev.kind, count: ev.count, both: ev.both, note: '', row, cm: part.mode === 'cm' ? (part.cm || 0) : (c === null ? null : Math.round(c * 10) / 10), stepId: st.step.id, ev: st.next };
+  if (!st || st.needSize || !st.sh.events[i]) return null;
+  if (logOf(part).some((e) => e.stepId === st.step.id && e.ev === i)) return null;
+  const ev = st.sh.events[i];
+  const row = st.planned(i);
+  const c = cmFromRows(p, row);
   // Maschenzahl aus der Anleitung übernehmen, falls noch nicht mitgezählt
-  const autoStart = stitchCount(part) === null && st.sh.before !== null && st.next === 0;
-  if (autoStart) part.stitchStart = st.sh.before - logOf(part).reduce((a, x) => a + logDelta(x), 0);
-  if (await logDialog(p, part, e, true)) {
-    logOf(part).push(e);
-    await save(p);
-    toast(autoStart ? `Notiert · Maschenzahl ${st.sh.before} M aus der Anleitung übernommen` : 'Notiert');
-    return true;
+  let took = false;
+  if (stitchCount(part) === null && st.sh.before !== null && st.done === 0) {
+    part.stitchStart = st.sh.before - logOf(part).reduce((a, x) => a + logDelta(x), 0);
+    took = true;
   }
-  if (autoStart) part.stitchStart = null;
-  return false;
+  logOf(part).push({
+    id: uid(), kind: ev.kind, count: ev.count, both: ev.both, note: '', at: Date.now(),
+    row, cm: c === null ? null : Math.round(c * 10) / 10, stepId: st.step.id, ev: i,
+  });
+  await save(p);
+  return `${rowWord(part)} ${row}: ${evText(ev)} ✓${took ? ` · Maschenzahl ${st.sh.before} M übernommen` : ''}`;
 }
 
-function shapeAllDialog(p, part, fromPlan = false) {
-  const st = shapingState(p, part);
-  if (!st || st.needSize) return;
-  const doneIdx = new Set(logOf(part).filter((e) => e.stepId === st.step.id).map((e) => e.ev));
+// Haken wieder entfernen
+async function shapeUnmark(p, part, stepId, i) {
+  part.log = logOf(part).filter((e) => !(e.stepId === stepId && e.ev === i));
+  await save(p);
+}
+
+function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
+  const st0 = shapingState(p, part);
+  if (!st0 || st0.needSize) return;
+  const listHtml = () => {
+    const st = shapingState(p, part);
+    const doneIdx = new Set(logOf(part).filter((e) => e.stepId === st.step.id).map((e) => e.ev));
+    return st.sh.events.map((ev, i) => {
+      const done = doneIdx.has(i);
+      return `<li><button type="button" class="shape-row ${done ? 'done' : i === st.next ? 'next' : ''}" data-ev="${i}" aria-pressed="${done}">
+        <span class="n">${done ? icon('check') : i + 1}</span>
+        <span class="t">${rowWord(part)} ${st.planned(i)}: ${done ? evText(ev) : evVerb(ev)}</span>
+        ${st.afterEv.length ? `<span class="after">${st.afterEv[i]} M</span>` : ''}</button></li>`;
+    }).join('');
+  };
   modal({
-    title: `Ablauf · Schritt ${st.nr}`,
-    body: `<p class="muted">${esc(stepText(st.step))}</p>
-      ${st.sh.before !== null ? `<p><strong>${st.sh.before} M</strong> vorher → <strong>${st.sh.after} M</strong> nachher</p>` : ''}
-      <ul class="shape-list">${st.sh.events.map((ev, i) => `<li class="${doneIdx.has(i) ? 'done' : i === st.next ? 'next' : ''}">
-        <span class="n">${doneIdx.has(i) ? '✓' : i + 1}</span><span>${rowWord(part)} ${st.planned(i)}: ${evText(ev)}</span>
-        ${st.afterEv.length ? `<span class="after">${st.afterEv[i]} M</span>` : ''}</li>`).join('')}</ul>
-      <p class="muted">Abketten geht nur am Reihenanfang, deshalb kommt bei „beidseitig“ erst die eine Seite und in der nächsten Reihe die andere. Die Reihen richten sich nach deinem ersten Eintrag.</p>`,
+    title: `Ablauf · Schritt ${st0.nr}`,
+    body: `<p class="muted">${esc(stepText(st0.step))}</p>
+      ${st0.sh.before !== null ? `<p><strong>${st0.sh.before} M</strong> vorher → <strong>${st0.sh.after} M</strong> nachher</p>` : ''}
+      <p class="shape-tip">${icon('check')}<span>Tippe auf eine Zeile, wenn du sie gestrickt hast. Sie wird grün. Nochmal tippen macht es rückgängig.</span></p>
+      <ul class="shape-list" id="shape-list">${listHtml()}</ul>
+      <p class="muted">Abketten geht nur am Reihenanfang, deshalb kommt bei „beidseitig“ erst die eine Seite und in der nächsten Reihe die andere.</p>`,
     actions: fromPlan
       ? [{ label: 'Schließen', value: null }, { label: 'Zum Zähler', kind: 'primary', value: 'knit' }]
       : [{ label: 'Schließen', kind: 'primary', value: null }],
+    onMount: (el) => {
+      el.querySelector('#shape-list').addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-ev]');
+        if (!b) return;
+        const i = +b.dataset.ev;
+        if (b.classList.contains('done')) await shapeUnmark(p, part, st0.step.id, i);
+        else { const msg = await shapeMark(p, part, i); if (msg) toast(msg); }
+        el.querySelector('#shape-list').innerHTML = listHtml();
+        onChange();
+      });
+    },
   }).then((r) => { if (r === 'knit') { S.scrollTo = '.shape-card'; go(`#/projekt/${p.id}`); } });
 }
 

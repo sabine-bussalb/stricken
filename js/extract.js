@@ -1,3 +1,4 @@
+import { textForSize } from './shaping.js';
 // Liest den Text aus einer Anleitung (PDF oder Text) und schlägt daraus Schritte vor.
 // Alles läuft auf dem Gerät, ohne Internet.
 
@@ -245,6 +246,9 @@ export function detectSizes(lines) {
 const SIZE_GROUP = /(\d+(?:,\d+)?x?)\s*\(\s*(\d+(?:,\d+)?x?(?:\s*[-–]\s*\d+(?:,\d+)?x?)*)\s*\)((?:\s+\d+(?:,\d+)?x?(?:\s*\(\s*\d+(?:,\d+)?x?\s*\)\s+\d+(?:,\d+)?x?)*)?)/g;
 export function applySize(text, i, n) {
   if (i == null || i < 0 || !n) return text;
+  // Ganze Satzteile je Größe in Klammern (z. B. Ärmelschräge) zuerst
+  const whole = textForSize(text, i, n);
+  if (whole !== text) return whole;
   return text.replace(SIZE_GROUP, (all, a, inner, rest) => {
     const base = [a, ...inner.split(/\s*[-–]\s*/)];
     if (base.length === n) return base[i] + rest;          // „149 (161 - 173)“

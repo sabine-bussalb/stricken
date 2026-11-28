@@ -32,17 +32,49 @@ const CASES = [
   ["Beids. 1x 8 (9 - 10) M und 2 (3) x 1 M abk.",1,"unsure"],
 ];
 
+// Echte Sätze aus Lana Grossa „Herrenpullover Cool Wool, Modell 41“ (Größen 48/50, 52/54, 56/58).
+// Kontrolle: Die Rechnung muss auf die Anschlagzahlen der Anleitung kommen (149/161/173 bzw. 77/81/85).
+const LG = {
+  arm: 'Für die Armausschnitte in 35 cm Strukturmuster beids. 1x 6 (8 - 10) M abk. = 137 (145 - 153) M, dann in jeder 2. R 2x 4 M und 6x (6x - 8x) 1 M abn. = 109 (117 - 121) M.',
+  schulter: 'Für die Schulterschräge in 58 (59 - 61) cm Strukturmuster beids. in jeder 2. R 2x 7 und 2x 8 M (2x 8 und 2x 9 M - 4x 9 M) abk., dann die restl. 49 M für den Halsausschnitt abk.',
+  hals: 'Für den Halsausschnitt jedoch nach 60 (61 - 63) cm ab Anschlag die mittleren 31 M abk. und beide Seiten getrennt beenden. Für die Ausschnittrundung in jeder 2. R 2x 2 und 5x 1 M abn.',
+  aermel: 'Für die Ärmelschräge beids. in jeder 8. R 16x 1 M (in jeder 8. R 10x 1 M, in jeder 6. R 8x 1 M - in jeder 6. R 20x 1 M) zun. = 109 (117 - 125) M.',
+  kugel: 'Für die Armkugel in 38 cm Strukturmuster beids. 1x 6 (8 - 10) M abk. in jeder 2. R 1x 4 M, 2x 2 M, 20x (22x - 24x) 1 M, 2x 2 M, 2x 4 M und die restl. 17 M abk.',
+};
+CASES.push(
+  [LG.arm, 0, { before: 149, after: 109, n: 10 }],
+  [LG.arm, 1, { before: 161, after: 117, n: 10 }],
+  [LG.arm, 2, { before: 173, after: 121, n: 12 }],
+  [LG.schulter, 0, { before: 109, after: 0, n: 9 }],
+  [LG.schulter, 1, { before: 117, after: 0, n: 9 }],
+  [LG.schulter, 2, { before: 121, after: 0, n: 9 }],
+  [LG.hals, 1, 'unsure'],
+  [LG.aermel, 0, { before: 77, after: 109, n: 16 }],
+  [LG.aermel, 1, { before: 81, after: 117, n: 18 }],
+  [LG.aermel, 2, { before: 85, after: 125, n: 20 }],
+  [LG.kugel, 0, { before: 109, after: 0, n: 57 }],
+  [LG.kugel, 1, { before: 117, after: 0, n: 61 }],
+  [LG.kugel, 2, { before: 125, after: 0, n: 65 }],
+  [LG.arm, null, 'needSize'],
+  // so steht der Schritt nach dem Übernehmen mit Größe 52/54 im Fahrplan
+  ['Für die Armausschnitte in 35 cm Strukturmuster beids. 1x 8 M abk. = 145 M, dann in jeder 2. R 2x 4 M und 6x 1 M abn. = 117 M.', null, { before: 161, after: 117, n: 10 }],
+);
+
 const SIZES = [
   ['Größen 48/50 (52/54 - 56/58) Material: Lana Grossa', ['48/50', '52/54', '56/58']],
   ['Größe 36/38 (40/42) 44/46. Material', ['36/38', '40/42', '44/46']],
   ['Größen: S, M, L und XL Garn', ['S', 'M', 'L', 'XL']],
   ['Größe 38 – 40 – 42 Material', ['38', '40', '42']],
+  ['Größe 48/50, 52/54 und 56/58. Die Angaben für Größe 52/54', ['48/50', '52/54', '56/58']],
 ];
 const APPLY = [
   ['beids. 1x 6 (8 - 10) M abk. = 137 (145 - 153) M', 1, 3, 'beids. 1x 8 M abk. = 145 M'],
   ['1x 4 (5) 6 M, dann 3 (4) 5x 1 M abk. = 100 (104) 108 M', 1, 3, '1x 5 M, dann 4x 1 M abk. = 104 M'],
   ['8 (9 - 10)x 1 M zun.', 2, 3, '10x 1 M zun.'],
-  ['21 (23 - 25) M', 1, 4, '21 (23 - 25) M'], // passt nicht zur Zahl der Größen → unverändert
+  ['21 (23 - 25) M', 1, 4, '21 (23 - 25) M'],
+  [LG.aermel, 1, 3, 'Für die Ärmelschräge beids. in jeder 8. R 10x 1 M, in jeder 6. R 8x 1 M zun. = 117 M.'],
+  [LG.schulter, 1, 3, 'Für die Schulterschräge in 59 cm Strukturmuster beids. in jeder 2. R 2x 8 und 2x 9 M abk., dann die restl. 49 M für den Halsausschnitt abk.'],
+  [LG.arm, 1, 3, 'Für die Armausschnitte in 35 cm Strukturmuster beids. 1x 8 M abk. = 145 M, dann in jeder 2. R 2x 4 M und 6x 1 M abn. = 117 M.'], // passt nicht zur Zahl der Größen → unverändert
 ];
 
 let bad = 0;

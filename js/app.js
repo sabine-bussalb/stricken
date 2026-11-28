@@ -1403,7 +1403,11 @@ function shapingState(p, part) {
   if (sh.needSize) return { step, nr: part.steps.indexOf(step) + 1, needSize: sh.needSize, sample: sh.sample };
   if (sh.unsure) return { step, nr: part.steps.indexOf(step) + 1, unsure: sh.unsure };
   if (!sh.events.length) return null;
-  const done = logOf(part).filter((e) => e.stepId === step.id && sh.events[e.ev]);
+  // Nur Einträge zählen, die genau zum Ablauf passen (Art, Anzahl, beidseitig)
+  const mine = logOf(part).filter((e) => e.stepId === step.id);
+  const fits = (e) => { const ev = sh.events[e.ev]; return ev && e.kind === ev.kind && e.count === ev.count && !!e.both === !!ev.both; };
+  const done = mine.filter(fits);
+  const stale = mine.length - done.length;
   const doneIdx = new Set(done.map((e) => e.ev));
   const next = sh.events.findIndex((_, i) => !doneIdx.has(i));
   const first = done.filter((e) => e.row != null).sort((a, b) => a.ev - b.ev)[0];
@@ -1411,7 +1415,7 @@ function shapingState(p, part) {
   // erwartete Maschenzahl nach jedem Ereignis
   const afterEv = [];
   if (sh.before !== null) { let n = sh.before; sh.events.forEach((ev) => { n += logDelta(ev); afterEv.push(n); }); }
-  return { step, nr: part.steps.indexOf(step) + 1, sh, next, done: doneIdx.size, anchor, afterEv, planned: (i) => anchor + sh.events[i].row - 1 };
+  return { step, nr: part.steps.indexOf(step) + 1, sh, next, done: doneIdx.size, doneIdx, stale, anchor, afterEv, planned: (i) => anchor + sh.events[i].row - 1 };
 }
 
 const evText = (ev) => `${ev.both ? 'beidseitig ' : ''}${ev.count} M ${LOG_VERB[ev.kind]}`;
@@ -1444,6 +1448,7 @@ function shapeCardHtml(p, part) {
       <button class="btn" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>
     </div>`;
   }
+  const staleHint = st.stale ? `<div class="log-hint warn">⚠ ${st.stale === 1 ? '1 Eintrag' : `${st.stale} Einträge`} im Protokoll ${st.stale === 1 ? 'passt' : 'passen'} nicht zum Ablauf (die App liest die Anleitung jetzt genauer). Bitte im Protokoll prüfen und falls nötig löschen.</div>` : '';
   const ev = st.sh.events[st.next];
   const row = st.planned(st.next);
   let status = '';
@@ -1460,6 +1465,7 @@ function shapeCardHtml(p, part) {
   const exp = st.afterEv.length ? ` · danach ${st.afterEv[st.next]} M` : '';
   return `<div class="card shape-card">
     <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span><span class="pill">${st.done}/${total}</span></div>
+    ${staleHint}
     <div class="shape-next">${rw} ${row}: ${evVerb(ev)}</div>
     <div class="shape-sub">${ev.kind === 'kette' ? `am Anfang der ${rw}` : 'laut Anleitung'}${exp}</div>
     ${status ? `<div class="log-hint ${due ? 'due' : ''}">${status}</div>` : ''}
@@ -1483,7 +1489,7 @@ function shapeChipHtml(p, part) {
 async function shapeMark(p, part, i) {
   const st = shapingState(p, part);
   if (!st || st.needSize || st.unsure || !st.sh.events[i]) return null;
-  if (logOf(part).some((e) => e.stepId === st.step.id && e.ev === i)) return null;
+  if (st.doneIdx.has(i)) return null;
   const ev = st.sh.events[i];
   const row = st.planned(i);
   const c = cmFromRows(p, row);
@@ -1512,7 +1518,7 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
   if (!st0 || st0.needSize || st0.unsure) return;
   const listHtml = () => {
     const st = shapingState(p, part);
-    const doneIdx = new Set(logOf(part).filter((e) => e.stepId === st.step.id).map((e) => e.ev));
+    const { doneIdx } = st;
     return st.sh.events.map((ev, i) => {
       const done = doneIdx.has(i);
       return `<li><button type="button" class="shape-row ${done ? 'done' : i === st.next ? 'next' : ''}" data-ev="${i}" aria-pressed="${done}">

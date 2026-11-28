@@ -1,25 +1,20 @@
 // Liest Ab- und Zunahmen aus dem Text eines Fahrplan-Schritts (ohne Browser-Abhängigkeiten, daher testbar).
+// Beispiel: „beids. 1x 8 M abk. = 145 M, dann in jeder 2. R 2x 4 M und 6x 1 M abn.“
+// → einzelne Ereignisse mit relativer Reihe, Art und Maschenzahl.
+// Grundsatz: Lieber „unsicher“ melden als falsch rechnen. Prüfungen: tests/ablauf.test.mjs
 
 // Wie viele Maschen ändert ein Eintrag? Beidseitig zählt doppelt.
 export const logDelta = (e) => (e.kind === 'zu' ? 1 : e.kind === 'ab' || e.kind === 'kette' ? -1 : 0) * (e.count || 0) * (e.both ? 2 : 1);
 
-// ---------- Ablauf aus der Anleitung lesen ----------
-// „beids. 1x 8 M abk. = 145 M, dann in jeder 2. R 2x 4 M und 6x 1 M abk.“
-// → einzelne Ereignisse mit relativer Reihe, Art und Maschenzahl.
-// Grundsatz: Lieber „unsicher“ melden als falsch rechnen.
-
-// Größenangaben: „8 (9 - 10)“ oder „8 (9) 10“ oder „8 (9) 10 (11) 12“
+// ---------- Größen ----------
+// Zahlen: „8 (9 - 10)“, „8 (9) 10“, „8 (9) 10 (11) 12“, auch mit „x“: „6x (6x - 8x)“
 const SIZE_RE = /(\d+(?:,\d+)?x?)\s*\(\s*(\d+(?:,\d+)?x?(?:\s*[-–]\s*\d+(?:,\d+)?x?)*)\s*\)((?:\s+\d+(?:,\d+)?x?(?:\s*\(\s*\d+(?:,\d+)?x?\s*\)\s+\d+(?:,\d+)?x?)*)?)/g;
-// Alle Werte einer Größenangabe; rest = true, wenn die Zahlen nach der Klammer dazugehören
 function sizeVals(m) {
   const v = [m[1], ...m[2].split(/\s*[-–]\s*/)];
   if (v.length === 2 && m[3].trim()) return { v: [...v, ...m[3].trim().split(/[\s()]+/).filter(Boolean)], rest: true };
   return { v, rest: false };
 }
-function sizeCounts(text) {
-  return [...text.matchAll(SIZE_RE)].map((m) => sizeVals(m).v.length);
-}
-function pickSize(text, i) {
+function pickNumbers(text, i) {
   return text.replace(SIZE_RE, (...m) => {
     const { v, rest } = sizeVals(m);
     if (v[i] === undefined) return m[0];
@@ -27,9 +22,60 @@ function pickSize(text, i) {
     return (x ? v[i].replace(/x$/, '') + x : v[i]) + (rest ? '' : m[3]);
   });
 }
+
+// Ganze Satzteile je Größe: „in jeder 8. R 16x 1 M (in jeder 8. R 10x 1 M, in jeder 6. R 8x 1 M - in jeder 6. R 20x 1 M)“
+// oder „2x 7 und 2x 8 M (2x 8 und 2x 9 M - 4x 9 M)“. Der Teil vor der Klammer gilt für die erste Größe.
+const PHRASE_RE = /\(([^()]*[a-zäöüß][^()]*\s[-–]\s[^()]*)\)/gi;
+const shapeOf = (s) => s.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\d+(?:,\d+)?/g, '\\d+(?:,\\d+)?').replace(/\s+/g, '\\s*');
+function phraseAlternatives(text) {
+  const out = [];
+  for (const m of text.matchAll(PHRASE_RE)) {
+    if (/^\s*=/.test(m[1]) || !/\d/.test(m[1])) continue; // Erklärung wie „(= 2 M re zus.)“
+    const alts = m[1].split(/\s+[-–]\s+/).map((x) => x.trim());
+    const before = text.slice(0, m.index);
+    let start = -1;
+    const lead = alts[0].match(/^[a-zäöüß][a-zäöüß\s.]*?(?=\s*\d)/i);
+    if (lead) {
+      // Satzteil beginnt mit denselben Worten wie die Alternative (z. B. „in jeder“)
+      start = before.toLowerCase().lastIndexOf(lead[0].trim().toLowerCase());
+    } else {
+      // Satzteil hat dieselbe Form wie die Alternative (z. B. „2x 7 und 2x 8 M“)
+      const f = before.match(new RegExp(`(${shapeOf(alts[0])})\\s*$`, 'i'));
+      if (f) start = f.index;
+    }
+    out.push({ index: m.index, end: m.index + m[0].length, start, first: start >= 0 ? before.slice(start).trim() : null, alts });
+  }
+  return out;
+}
+function pickPhrases(text, i) {
+  const list = phraseAlternatives(text);
+  if (list.some((x) => x.start < 0)) return null;
+  let out = text;
+  for (const x of list.reverse()) {
+    const choice = i === 0 ? x.first : x.alts[i - 1];
+    out = `${out.slice(0, x.start)}${choice} ${out.slice(x.end)}`;
+  }
+  return out;
+}
+function sizeInfo(text) {
+  const nums = [...text.matchAll(SIZE_RE)].map((m) => sizeVals(m).v);
+  const phr = phraseAlternatives(text);
+  return { counts: [...nums.map((v) => v.length), ...phr.map((x) => x.alts.length + 1)], sample: nums[0] || (phr[0] && phr[0].first !== null ? [phr[0].first, ...phr[0].alts] : null) };
+}
+
+const tidy = (s) => s.replace(/[ \t]{2,}/g, ' ').replace(/ ([.,;])/g, '$1');
+
+// Text für eine Größe (i = 0 erste Größe). n = Zahl der Größen. Unveränderter Text, wenn es nicht passt.
+export function textForSize(text, i, n) {
+  const { counts } = sizeInfo(text);
+  if (!counts.length || counts.some((c) => c !== n) || i == null || i < 0 || i >= n) return text;
+  const t = pickPhrases(text, i);
+  return t === null ? text : tidy(pickNumbers(t, i));
+}
+
 export const stepText = (st) => (st ? (st.desc && st.desc.length >= (st.title || '').replace(/\s*…$/, '').length ? st.desc : `${st.title || ''} ${st.desc || ''}`) : '');
 
-// Formulierungen, die sich nicht sicher in Reihen umrechnen lassen
+// ---------- Unsichere Formulierungen ----------
 const UNSURE = [
   [/mittler/i, 'Hier werden mittlere Maschen abgekettet und die Seiten getrennt gestrickt.'],
   [/getrennt|separat|jede seite für sich|beide seiten einzeln/i, 'Die Seiten werden getrennt gestrickt.'],
@@ -39,21 +85,33 @@ const UNSURE = [
   [/nach\s+(?:weiteren\s+)?\d+(?:,\d+)?\s*(?:cm|r\b|reihen|rd\b|runden)/i, 'Zwischendurch wird eine Strecke ohne Abnahmen gestrickt.'],
 ];
 
-const SHAPE_RE = /(beids\.?|beidseitig\w*|an beiden seiten|an jeder seite)|(?:in\s+)?jede[rn]?\s+(?:(\d+)\.\s*)?(?:folg(?:\.|enden?)\s*)?(hinr\w*|rückr\w*|r\b|reihe\b|rd\b|runde\b)|alle\s+(\d+)\s*(?:r\b|reihen\b|rd\b|runden\b)|(\d+)\s*[x×]\s*(\d+)\s*m(?:aschen)?\b|=\s*(\d+)\s*m(?:aschen)?\b|(\d+)\s*m(?:aschen)?\.?(?=\s+(?:abk|abn|zun|aufn))|\b(abk\w*|abn\w*|zun\w*|aufn\w*)/gi;
+const SHAPE_RE = new RegExp([
+  /(?<both>beids\.?|beidseitig\w*|an beiden seiten|an jeder seite)/.source,
+  /(?:in\s+)?jede[rn]?\s+(?:(?<evN>\d+)\.\s*)?(?:folg(?:\.|enden?)\s*)?(?<evU>hinr\w*|rückr\w*|r\b|reihe\b|rd\b|runde\b)/.source,
+  /alle\s+(?<alle>\d+)\s*(?:r\b|reihen\b|rd\b|runden\b)/.source,
+  /(?:die\s+)?restl(?:\.|ichen?)\s+(?<rest>\d+)\s*m(?:aschen)?\b/.source,
+  // „2x 4 M“, auch „2x 7 und 2x 8 M“ (M nur am Ende)
+  /(?<gT>\d+)\s*[x×]\s*(?<gC>\d+)(?:\s*m(?:aschen)?\b|(?=\s*(?:,|und)\s*\d+\s*[x×]))/.source,
+  /=\s*(?<mark>\d+)\s*m(?:aschen)?\b/.source,
+  /(?<one>\d+)\s*m(?:aschen)?\.?(?=\s+(?:abk|abn|zun|aufn))/.source,
+  /\b(?<verb>abk\w*|abn\w*|zun\w*|aufn\w*)/.source,
+].join('|'), 'gi');
 
 export function parseShaping(p, st) {
   if (!st) return null;
   let text = stepText(st);
-  const counts = sizeCounts(text);
+  const { counts, sample } = sizeInfo(text);
   if (counts.length) {
     if (counts.some((c) => c !== counts[0])) return { unsure: 'Die Größenangaben in diesem Schritt sind nicht einheitlich.' };
-    if (p.patternSize === null || p.patternSize === undefined || p.patternSize >= counts[0]) {
-      const first = [...text.matchAll(SIZE_RE)][0];
-      return { needSize: counts[0], sample: sizeVals(first).v };
-    }
-    text = pickSize(text, p.patternSize);
+    if (p.patternSize === null || p.patternSize === undefined || p.patternSize >= counts[0]) return { needSize: counts[0], sample };
+    const t = pickPhrases(text, p.patternSize);
+    if (t === null) return { unsure: 'Die Anleitung nennt hier für die Größen unterschiedliche Abläufe, die App kann deine Größe nicht sicher heraussuchen. Tippe im Fahrplan auf den Schritt und lass im Text nur die Angaben für deine Größe stehen.' };
+    text = pickNumbers(t, p.patternSize);
   }
-  // Erklärungen in Klammern („(= 2 M re zus. stricken)“) gehören nicht zur Rechnung
+  // Übrige Klammern: Erklärungen („(= 2 M re zus.)“) weglassen; Klammern mit Zahlen sind verdächtig
+  for (const m of text.matchAll(/\(([^)]*)\)/g)) {
+    if (/\d/.test(m[1]) && !/^\s*=/.test(m[1])) return { unsure: `Die Angabe „(${m[1].trim()})“ versteht die App nicht.` };
+  }
   text = text.replace(/\([^)]*\)/g, ' ');
   if (!/\d+\s*[x×]?\s*\d*\s*m(?:aschen)?\b/i.test(text) || !/(abk|abn|zun|aufn)/i.test(text)) return null;
   for (const [re, why] of UNSURE) if (re.test(text)) return { unsure: why };
@@ -64,16 +122,23 @@ export function parseShaping(p, st) {
   const marks = [];
   const used = [];
   for (const m of text.matchAll(SHAPE_RE)) {
-    if (m[1]) both = true;
-    else if (m[3]) every = (m[2] ? +m[2] : 1) * (/^(hin|rück)/i.test(m[3]) ? 2 : 1);
-    else if (m[4]) every = +m[4];
-    else if (m[5]) { groups.push({ times: +m[5], count: +m[6], every, both, kind: null }); used.push([m.index, m.index + m[0].length]); }
-    else if (m[7]) { marks.push({ at: groups.length, value: +m[7] }); used.push([m.index, m.index + m[0].length]); }
-    else if (m[8]) { groups.push({ times: 1, count: +m[8], every, both, kind: null }); used.push([m.index, m.index + m[0].length]); }
-    else if (m[9]) {
-      const w = m[9].toLowerCase();
+    const g = m.groups;
+    const span = [m.index, m.index + m[0].length];
+    if (g.both) both = true;
+    else if (g.evU) every = (g.evN ? +g.evN : 1) * (/^(hin|rück)/i.test(g.evU) ? 2 : 1);
+    else if (g.alle) every = +g.alle;
+    else if (g.rest) {
+      // „die restl. 17 M abk.“: alle übrigen Maschen auf einmal, nicht beidseitig
+      marks.push({ at: groups.length, value: +g.rest });
+      groups.push({ times: 1, count: +g.rest, every, both: false, kind: 'kette', rest: true });
+      used.push(span);
+    } else if (g.gT) { groups.push({ times: +g.gT, count: +g.gC, every, both, kind: null }); used.push(span); }
+    else if (g.mark) { marks.push({ at: groups.length, value: +g.mark }); used.push(span); }
+    else if (g.one) { groups.push({ times: 1, count: +g.one, every, both, kind: null }); used.push(span); }
+    else if (g.verb) {
+      const w = g.verb.toLowerCase();
       const kind = /^abk/.test(w) ? 'kette' : /^(zun|aufn)/.test(w) ? 'zu' : 'ab';
-      groups.forEach((g) => { if (!g.kind) g.kind = kind; });
+      groups.forEach((x) => { if (!x.kind) x.kind = kind; });
     }
   }
   // Jede Maschenangabe muss verstanden worden sein
@@ -81,34 +146,35 @@ export function parseShaping(p, st) {
     if (!used.some(([a, b]) => m.index >= a && m.index < b)) return { unsure: `„${m[0]}“ kann die App nicht zuordnen.` };
   }
   if (groups.some((g) => !g.kind)) return { unsure: 'Nicht klar, ob ab- oder zugenommen wird.' };
-  if (groups.some((g) => g.times < 1 || g.times > 60 || g.count < 1 || g.count > 60)) return { unsure: 'Ungewöhnliche Zahlen im Text.' };
+  if (groups.some((g) => !g.rest && (g.times < 1 || g.times > 60 || g.count < 1 || g.count > 60))) return { unsure: 'Ungewöhnliche Zahlen im Text.' };
   if (groups.some((g) => g.kind === 'kette' && g.both && g.every && g.every % 2)) return { unsure: 'Beidseitiges Abketten mit ungeradem Reihenabstand.' };
   if (!groups.length) return null;
 
-  // Ereignisse erzeugen. Abketten geht nur am Reihenanfang: beidseitig = erst die eine
-  // Seite (Reihe r), dann die andere (Reihe r+1). Abnahmen/Zunahmen beidseitig = in einer Reihe.
+  // Ereignisse erzeugen (Reihe 1 = erste Reihe dieses Schritts).
+  // Abketten geht nur am Reihenanfang: beidseitig = erst die eine Seite (Reihe r, Hinreihe),
+  // dann die andere (Reihe r+1). Abnahmen/Zunahmen beidseitig = beide Ränder in einer Reihe.
   const events = [];
-  let sideA = -1;
-  let pos = -1;
+  let sideA = -1; // letzte Reihe (0-basiert), in der auf der ersten Seite abgekettet wurde
+  let pos = -1;   // letzte Reihe (0-basiert) einer Abnahme/Zunahme, bezogen auf Hinreihen
   groups.forEach((g, gi) => {
     for (let k = 0; k < g.times; k++) {
       const step = g.every || 2;
       if (g.kind === 'kette' && g.both) {
-        const a = sideA < 0 ? (pos < 0 ? 0 : pos + step) : sideA + step;
+        const a = sideA >= 0 ? sideA + step : pos >= 0 ? pos + step : 0;
         sideA = a;
+        pos = a;
         events.push({ row: a + 1, kind: 'kette', count: g.count, both: false, g: gi });
         events.push({ row: a + 2, kind: 'kette', count: g.count, both: false, g: gi });
-        pos = a + 1;
       } else {
         pos = pos < 0 ? 0 : pos + step;
-        events.push({ row: pos + 1, kind: g.kind, count: g.count, both: g.both && g.kind !== 'kette', g: gi });
         sideA = -1;
+        events.push({ row: pos + 1, kind: g.kind, count: g.count, both: g.both && g.kind !== 'kette', g: gi });
       }
     }
   });
   events.sort((x, y) => x.row - y.row);
 
-  // Maschenzahl: aus dem ersten „= N M“ zurückrechnen und alle weiteren „= N M“ prüfen
+  // Maschenzahl: aus dem ersten „= N M“ (oder „restl. N M“) zurückrechnen und alle weiteren prüfen
   const gDelta = (g) => logDelta({ kind: g.kind, count: g.count * g.times, both: g.both });
   const upTo = (n) => groups.slice(0, n).reduce((a, g) => a + gDelta(g), 0);
   let before = null;

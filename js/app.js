@@ -911,6 +911,23 @@ function renderKnit(p) {
         if (msg) { toast(msg); renderCounter(); }
         break;
       }
+      case 'side': {
+        const st = shapingState(p, part);
+        if (!st || st.needSize || st.unsure || st.off || !st.confirmed || st.next < 0) break;
+        const cur = { ...sidesOf(st) };
+        cur[b.dataset.side] = !cur[b.dataset.side];
+        if (cur.L && cur.R) {
+          // beide Seiten fertig → wie „Erledigt“ eintragen
+          st.step.sides = null;
+          const msg = await shapeMark(p, part, st.next);
+          if (msg) toast(msg); else { st.step.sides = cur; await save(p); }
+        } else {
+          st.step.sides = cur.L || cur.R ? cur : null;
+          await save(p);
+        }
+        renderCounter();
+        break;
+      }
       case 'shape-all': shapeAllDialog(p, part, false, renderCounter); break;
       case 'shape-on': { const st = (part.steps || []).find((x) => !x.done); if (st) { st.shapeOff = false; save(p); renderCounter(); } break; }
       case 'shape-size': p.patternSize = +b.dataset.size; save(p); toast(`${p.patternSize + 1}. Größe gewählt. Gilt für alle Schritte dieses Projekts.`); renderCounter(); break;
@@ -1503,9 +1520,21 @@ function shapeCardHtml(p, part) {
     <div class="shape-next">${rw} ${row}: ${evVerb(ev)}</div>
     <div class="shape-sub">${ev.kind === 'kette' ? `am Anfang der ${rw}` : 'laut Anleitung'}${exp}</div>
     ${status ? `<div class="log-hint ${due ? 'due' : ''}">${status}</div>` : ''}
-    <div class="btn-row"><button class="btn primary big" data-c="shape-log">${icon('check')}<span>Erledigt</span></button>
-      <button class="btn big" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>
+    ${ev.both && ev.kind !== 'kette' ? sidesHtml(st, ev) : `<div class="btn-row"><button class="btn primary big" data-c="shape-log">${icon('check')}<span>Erledigt</span></button>
+      <button class="btn big" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>`}
   </div>`;
+}
+
+// Beidseitig ab-/zunehmen: jede Seite einzeln antippen. Stand bleibt am Schritt gespeichert.
+const sidesOf = (st) => (st.step.sides && st.step.sides.ev === st.next ? st.step.sides : { ev: st.next, L: false, R: false });
+function sidesHtml(st, ev) {
+  const { L, R } = sidesOf(st);
+  const verb = ev.kind === 'zu' ? 'zugenommen' : 'abgenommen';
+  const line = L !== R ? `<div class="log-hint ok side-hint">${L ? 'Links' : 'Rechts'} ${verb} ✓ · jetzt noch ${L ? 'rechts' : 'links'}</div>` : '';
+  const btn = (k, label, on) => `<button class="btn big side-btn ${on ? 'on' : ''}" data-c="side" data-side="${k}" aria-pressed="${on}">${on ? icon('check') : ''}<span>${label}</span></button>`;
+  return `${line}
+    <div class="side-row">${btn('L', 'Links', L)}${btn('R', 'Rechts', R)}</div>
+    <div class="btn-row"><button class="btn" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>`;
 }
 
 // Kleiner Knopf im Fahrplan beim aktuellen Schritt

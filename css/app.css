@@ -626,3 +626,11 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .cmp-text { line-height: 1.5; }
 .cmp-nums { margin-top: 8px; font-size: 17px; }
 .shape-row[disabled] { cursor: default; opacity: 1; }
+
+/* Beidseitig: Links / Rechts einzeln abhaken */
+.side-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.side-btn { min-height: 72px; font-size: 22px; font-weight: 800; border-width: 2px; border-color: var(--accent); color: var(--accent); }
+.side-btn.on { background: #2F6B3A; border-color: #2F6B3A; color: #fff; }
+.side-btn.on:active { background: #255630; }
+.side-btn .ic { width: 26px; height: 26px; stroke-width: 3; }
+.side-hint { margin-top: 12px; }

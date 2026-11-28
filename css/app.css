@@ -595,3 +595,12 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .shape-list li.next { font-weight: 800; color: var(--accent); }
 .shape-list li span:nth-child(2) { flex: 1; }
 .shape-list li .after { color: var(--muted); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.shape-chip { border: 1.5px solid var(--accent); background: var(--accent-light); color: var(--accent-dark); cursor: pointer; min-height: 40px; }
+@media (max-width: 640px) {
+  .modal-actions { flex-wrap: wrap; padding: 12px 16px 16px; }
+  .modal-actions .btn { flex: 1 1 auto; }
+  .modal-actions .left { flex-basis: 100%; margin-right: 0; order: 2; }
+  .overlay { padding: 12px; }
+  .modal-body { padding: 8px 16px 14px; }
+}

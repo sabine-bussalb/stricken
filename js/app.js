@@ -924,6 +924,11 @@ function renderKnit(p) {
   };
 
   renderCounter();
+  if (S.scrollTo) {
+    const target = cp.querySelector(S.scrollTo);
+    S.scrollTo = null;
+    if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
+  }
   S.cleanup = () => { viewer.destroy(); cp.onclick = null; };
 }
 
@@ -994,6 +999,7 @@ function renderPlan(p) {
             <h3>${esc(s.title)}</h3>
             ${s.desc ? `<p>${esc(s.desc)}</p>` : ''}
             ${s.reminder ? `<span class="rem-chip">${icon('bell')}<span>${reminderLabel(p, s.reminder)}</span></span>` : ''}
+            ${cls === 'current' ? shapeChipHtml(p, part) : ''}
           </div>
           ${sorting
             ? `<div class="sort-btns"><button class="icon-btn" data-smove="${s.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Nach oben">${icon('up')}</button>
@@ -1074,6 +1080,7 @@ function renderPlan(p) {
       if (j >= 0 && j < part.steps.length) { [part.steps[i], part.steps[j]] = [part.steps[j], part.steps[i]]; save(p); renderLeft(); }
       return;
     }
+    if (t.closest('[data-shape]')) { shapeAllDialog(p, part, true); return; }
     const se = t.closest('[data-sedit]');
     if (se && !sorting) {
       const s = part.steps.find((x) => x.id === se.dataset.sedit);
@@ -1522,6 +1529,15 @@ function shapeCardHtml(p, part) {
   </div>`;
 }
 
+// Kleiner Knopf im Fahrplan beim aktuellen Schritt
+function shapeChipHtml(p, part) {
+  const st = shapingState(p, part);
+  if (!st || st.needSize) return '';
+  const total = st.sh.events.length;
+  const nums = st.sh.before !== null ? ` · ${st.sh.before} → ${st.sh.after} M` : '';
+  return `<button type="button" class="rem-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: ${st.done}/${total} notiert${nums}</span></button>`;
+}
+
 // Nächstes Ereignis des Ablaufs notieren (Fenster ist vorausgefüllt)
 async function shapeLog(p, part) {
   const st = shapingState(p, part);
@@ -1543,7 +1559,7 @@ async function shapeLog(p, part) {
   return false;
 }
 
-function shapeAllDialog(p, part) {
+function shapeAllDialog(p, part, fromPlan = false) {
   const st = shapingState(p, part);
   if (!st || st.needSize) return;
   const doneIdx = new Set(logOf(part).filter((e) => e.stepId === st.step.id).map((e) => e.ev));
@@ -1555,8 +1571,10 @@ function shapeAllDialog(p, part) {
         <span class="n">${doneIdx.has(i) ? '✓' : i + 1}</span><span>${rowWord(part)} ${st.planned(i)}: ${evText(ev)}</span>
         ${st.afterEv.length ? `<span class="after">${st.afterEv[i]} M</span>` : ''}</li>`).join('')}</ul>
       <p class="muted">Abketten geht nur am Reihenanfang, deshalb kommt bei „beidseitig“ erst die eine Seite und in der nächsten Reihe die andere. Die Reihen richten sich nach deinem ersten Eintrag.</p>`,
-    actions: [{ label: 'Schließen', kind: 'primary', value: null }],
-  });
+    actions: fromPlan
+      ? [{ label: 'Schließen', value: null }, { label: 'Zum Zähler', kind: 'primary', value: 'knit' }]
+      : [{ label: 'Schließen', kind: 'primary', value: null }],
+  }).then((r) => { if (r === 'knit') { S.scrollTo = '.shape-card'; go(`#/projekt/${p.id}`); } });
 }
 
 // Soll-Maschenzahl laut Fahrplan: vor und nach dem aktuellen Schritt
@@ -1592,7 +1610,7 @@ async function stitchDialog(p, part) {
         <div class="chips">${sugg.map(([n, l]) => `<button type="button" class="chip" data-sn="${n}">${l}: ${n} M</button>`).join('')}</div></div>` : ''}
       ${has ? `<p class="muted">Aktuell: <strong>${stitchCount(part)} M</strong></p>` : ''}`,
     actions: [
-      ...(has ? [{ label: 'Nicht mehr mitzählen', kind: 'danger-text left', value: 'clear' }] : []),
+      ...(has ? [{ label: 'Nicht mitzählen', kind: 'danger-text left', value: 'clear' }] : []),
       { label: 'Abbrechen', value: null },
       {
         label: 'Speichern', kind: 'primary',

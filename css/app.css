@@ -557,3 +557,14 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .switch-row.on .switch { background: var(--accent); }
 .switch-row.on .switch::after { transform: translateX(24px); }
 .modal-actions .btn.big { min-height: 56px; }
+
+/* ---------- Handy: alles untereinander ---------- */
+@media (max-width: 640px) {
+  .counter-grid { grid-template-columns: 1fr; }
+  .knit-layout { grid-template-rows: minmax(260px, 45vh) auto; }
+  .big-number { font-size: 72px; }
+  .btn-huge { min-height: 88px; font-size: 28px; }
+  .rem-remaining { font-size: 26px; }
+  .knit-screen .topbar .topbar-title, .plan-screen .topbar .topbar-title { flex-basis: auto; }
+  .step-now-row { flex-direction: column; align-items: stretch; }
+}

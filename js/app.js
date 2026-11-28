@@ -781,7 +781,7 @@ function renderKnit(p) {
     const log = sortedLog(p, part);
     const sc = stitchCount(part);
     const hints = logHints(p, part);
-    const ex = expectedStitches(part);
+    const ex = expectedStitches(p, part);
     if (sc !== null && ex.after !== null) {
       const d = sc - ex.after;
       hints.push({ ok: d === 0, txt: `Laut Anleitung nach Schritt ${ex.nr}: ${ex.after} M · ${d === 0 ? 'stimmt ✓' : d > 0 ? `noch ${d} M weniger` : `noch ${-d} M mehr`}` });
@@ -854,7 +854,7 @@ function renderKnit(p) {
         <button class="chip ${part.rounds ? 'on' : ''}" data-c="rounds" aria-pressed="${part.rounds}">In Runden</button>
       </div>
       <div class="counter-grid">
-        <div class="counter-col"><div class="counter-main">${counter}</div>${logCard}</div>
+        <div class="counter-col"><div class="counter-main">${counter}</div>${shapeCardHtml(p, part)}${logCard}</div>
         <div class="counter-side">${remCard}${stepCard}${repeat}</div>
       </div>`;
 
@@ -904,6 +904,9 @@ function renderKnit(p) {
       case 'rep-minus': part.repeat.current = Math.max(0, part.repeat.current - 1); save(p); renderCounter(); break;
       case 'rep-edit': await repeatDialog(p, part); renderCounter(); break;
       case 'log-add': if (await addLogEntry(p, part)) renderCounter(); break;
+      case 'shape-log': if (await shapeLog(p, part)) renderCounter(); break;
+      case 'shape-all': shapeAllDialog(p, part); break;
+      case 'shape-size': p.patternSize = +b.dataset.size; save(p); renderCounter(); break;
       case 'log-all': go(`#/projekt/${p.id}/fahrplan`); break;
       case 'stitches': if (await stitchDialog(p, part)) renderCounter(); break;
       case 'step-done': {
@@ -1211,7 +1214,7 @@ function logHints(p, part) {
     const last = logPos(p, same[0], unit);
     const since = cmMode ? Math.round((cur - last) * 10) / 10 : cur - last;
     if (since < 0) continue;
-    let txt = since === 0 ? `${LOG_LAST[k]} in dieser ${cmMode ? 'Höhe' : rowWord(part)}` : `${LOG_LAST[k]} vor ${amount(since)}`;
+    let txt = since === 0 ? (cmMode ? `${LOG_LAST[k]} bei ${fmt(last)} cm` : `${LOG_LAST[k]} in ${rowWord(part)} ${last}`) : `${LOG_LAST[k]} vor ${amount(since)}`;
     let due = false;
     if (same[1]) {
       const prev = logPos(p, same[1], unit);
@@ -1374,37 +1377,199 @@ async function editLogEntry(p, part, id) {
   return false;
 }
 
-// Maschenzahl aus dem Text eines Schritts, z. B. „beids. 1x 8 M abk. = 120 M“
-// → nachher 120 M, vorher 136 M. Gibt null zurück, wenn nichts erkennbar ist.
-function stepStitches(st) {
+// ---------- Ablauf aus der Anleitung lesen ----------
+// „beids. 1x 8 M abk. = 145 M, dann in jeder 2. R 2x 4 M und 6x 1 M abk.“
+// → einzelne Ereignisse mit relativer Reihe, Art und Maschenzahl.
+
+// Mehrere Größen im Text („8 (9 - 10) M“) → Wert für Größe i
+function sizeGroups(text) {
+  const m = text.match(/(\d+)\s*\(\s*(\d+(?:\s*[-–]\s*\d+)*)\s*\)/);
+  return m ? 1 + m[2].split(/\s*[-–]\s*/).length : 0;
+}
+function pickSize(text, i) {
+  return text.replace(/(\d+(?:,\d+)?x?)\s*\(\s*(\d+(?:,\d+)?x?(?:\s*[-–]\s*\d+(?:,\d+)?x?)*)\s*\)/g, (all, a, inner) => {
+    const vals = [a, ...inner.split(/\s*[-–]\s*/)];
+    return vals[i] !== undefined ? vals[i] : all;
+  });
+}
+const stepText = (st) => (st ? (st.desc && st.desc.length >= (st.title || '').replace(/\s*…$/, '').length ? st.desc : `${st.title || ''} ${st.desc || ''}`) : '');
+
+const SHAPE_RE = /(beids\.?|beidseitig\w*|an beiden seiten|an jeder seite)|(?:in\s+)?jede[rn]?\s+(?:(\d+)\.\s*)?(?:r\b|reihe\b|rd\b|runde\b)|alle\s+(\d+)\s*(?:r\b|reihen\b|rd\b|runden\b)|(\d+)\s*[x×]\s*(\d+)\s*m(?:aschen)?\b|=\s*(\d+)\s*m(?:aschen)?\b|(\d+)\s*m(?:aschen)?\.?(?=\s+(?:abk|abn|zun|aufn|abzun|zus))|\b(abk\w*|abn\w*|abzun\w*|zun\w*|aufn\w*|zus\.|zusammenstr\w*)/gi;
+
+function parseShaping(p, st) {
   if (!st) return null;
-  const desc = st.desc || '';
-  const full = desc || st.title || '';
-  const m = `${desc} ${st.title || ''}`.match(/=\s*(\d{1,4})\s*(?:M\b|Maschen)/);
-  const after = m ? +m[1] : null;
-  let per = 0;
-  for (const g of full.matchAll(/(\d{1,3})\s*[x×]\s*(\d{1,3})\s*M(?:aschen)?\b/gi)) per += g[1] * g[2];
-  if (!per) {
-    const g = full.match(/(\d{1,3})\s*M(?:aschen)?\.?\s+(?:abk|abn|zun|aufn)/i);
-    if (g) per = +g[1];
+  let text = stepText(st);
+  const n = sizeGroups(text);
+  if (n) {
+    if (p.patternSize === null || p.patternSize === undefined || p.patternSize >= n) return { needSize: n };
+    text = pickSize(text, p.patternSize);
   }
-  const both = /beids|beidseit|beiden seiten|jeder seite/i.test(full);
-  const dir = /zun(?:ehm|\.|\b)|aufnehm|aus dem querfaden/i.test(full) ? 1 : /abk|abkett|abn(?:ehm|\.|\b)|zus\.|zusammenstr/i.test(full) ? -1 : 0;
-  const before = after !== null && per && dir ? after - dir * per * (both ? 2 : 1) : null;
-  return after === null ? null : { after, before };
+  let both = false;
+  let every = null;
+  const groups = [];
+  const marks = [];
+  for (const m of text.matchAll(SHAPE_RE)) {
+    if (m[1]) both = true;
+    else if (m[0].match(/^(?:in\s+)?jede/i)) every = m[2] ? +m[2] : 1;
+    else if (m[3]) every = +m[3];
+    else if (m[4]) groups.push({ times: +m[4], count: +m[5], every, both, kind: null });
+    else if (m[6]) marks.push({ at: groups.length, value: +m[6] });
+    else if (m[7]) groups.push({ times: 1, count: +m[7], every, both, kind: null });
+    else if (m[8]) {
+      const w = m[8].toLowerCase();
+      const kind = /^abk/.test(w) ? 'kette' : /^(zun|aufn)/.test(w) ? 'zu' : 'ab';
+      groups.forEach((g) => { if (!g.kind) g.kind = kind; });
+    }
+  }
+  const gs = groups.filter((g) => g.kind && g.times > 0 && g.times <= 60 && g.count > 0);
+  if (!gs.length && !marks.length) return null;
+
+  // Ereignisse erzeugen. Abketten geht nur am Reihenanfang: beidseitig = erst die eine
+  // Seite (Reihe r), dann die andere (Reihe r+1). Abnahmen/Zunahmen beidseitig = in einer Reihe.
+  const events = [];
+  const sides = { A: -1, B: -1 }; // letzte relative Reihe je Seite (0-basiert)
+  let pos = -1;
+  gs.forEach((g, gi) => {
+    for (let k = 0; k < g.times; k++) {
+      const step = g.every || 2;
+      if (g.kind === 'kette' && g.both) {
+        const a = sides.A < 0 ? 0 : sides.A + step;
+        sides.A = a; sides.B = a + 1;
+        events.push({ row: a + 1, kind: 'kette', count: g.count, both: false, g: gi });
+        events.push({ row: a + 2, kind: 'kette', count: g.count, both: false, g: gi });
+        pos = a + 1;
+      } else {
+        pos = pos < 0 ? 0 : pos + (g.every || (g.kind === 'kette' ? 2 : 2));
+        events.push({ row: pos + 1, kind: g.kind, count: g.count, both: g.both && g.kind !== 'kette', g: gi });
+      }
+    }
+  });
+  events.sort((x, y) => x.row - y.row);
+  // Soll-Maschenzahl: aus dem ersten „= N M“ zurückrechnen
+  const gDelta = (g) => logDelta({ kind: g.kind, count: g.count * g.times, both: g.both });
+  let before = null;
+  if (marks.length) before = marks[0].value - groups.slice(0, marks[0].at).filter((g) => gs.includes(g)).reduce((a, g) => a + gDelta(g), 0);
+  const after = before !== null ? before + gs.reduce((a, g) => a + gDelta(g), 0) : null;
+  return { events, before, after: after !== null ? after : (marks.length ? marks[marks.length - 1].value : null) };
+}
+
+// Kompatibel zu früher: Soll vorher/nachher
+function stepStitches(p, st) {
+  const r = parseShaping(p, st);
+  return r && !r.needSize && r.after !== null ? { after: r.after, before: r.before } : null;
+}
+
+// Stand des Ablaufs für den aktuellen Schritt eines Teils
+function shapingState(p, part) {
+  const step = (part.steps || []).find((x) => !x.done);
+  if (!step) return null;
+  const sh = parseShaping(p, step);
+  if (!sh) return null;
+  if (sh.needSize) return { step, nr: part.steps.indexOf(step) + 1, needSize: sh.needSize };
+  if (!sh.events.length) return null;
+  const done = logOf(part).filter((e) => e.stepId === step.id && sh.events[e.ev]);
+  const doneIdx = new Set(done.map((e) => e.ev));
+  const next = sh.events.findIndex((_, i) => !doneIdx.has(i));
+  const first = done.filter((e) => e.row != null).sort((a, b) => a.ev - b.ev)[0];
+  const anchor = first ? first.row - sh.events[first.ev].row + 1 : (part.rows || 0) + 1;
+  // erwartete Maschenzahl nach jedem Ereignis
+  const afterEv = [];
+  if (sh.before !== null) { let n = sh.before; sh.events.forEach((ev) => { n += logDelta(ev); afterEv.push(n); }); }
+  return { step, nr: part.steps.indexOf(step) + 1, sh, next, done: doneIdx.size, anchor, afterEv, planned: (i) => anchor + sh.events[i].row - 1 };
+}
+
+const evText = (ev) => `${ev.both ? 'beidseitig ' : ''}${ev.count} M ${LOG_VERB[ev.kind]}`;
+const evVerb = (ev) => `${ev.both ? 'beidseitig ' : ''}${ev.count} M ${{ kette: 'abketten', ab: 'abnehmen', zu: 'zunehmen' }[ev.kind]}`;
+
+function shapeCardHtml(p, part) {
+  const st = shapingState(p, part);
+  if (!st) return '';
+  const rw = rowWord(part);
+  if (st.needSize) {
+    return `<div class="card shape-card">
+      <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span></div>
+      <p class="shape-sub">Die Anleitung nennt hier ${st.needSize} Größen. Welche strickst du (von links nach rechts gezählt)?</p>
+      <div class="chips">${Array.from({ length: st.needSize }, (_, k) => `<button class="chip" data-c="shape-size" data-size="${k}">${k + 1}. Größe</button>`).join('')}</div>
+    </div>`;
+  }
+  const total = st.sh.events.length;
+  if (st.next < 0) {
+    return `<div class="card shape-card">
+      <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span><span class="pill">${total}/${total}</span></div>
+      <div class="log-hint ok">Alles notiert ✓${st.sh.after !== null ? ` · laut Anleitung jetzt ${st.sh.after} M` : ''}</div>
+      <div class="btn-row"><button class="btn primary" data-c="step-done" data-step="${st.step.id}">${icon('check')}<span>Schritt ${st.nr} erledigt</span></button>
+      <button class="btn" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>
+    </div>`;
+  }
+  const ev = st.sh.events[st.next];
+  const row = st.planned(st.next);
+  let status = '';
+  let due = false;
+  if (part.mode !== 'cm') {
+    const diff = row - ((part.rows || 0) + 1);
+    if (diff === 0) { status = `Jetzt dran: am Anfang dieser ${rw}`; due = true; }
+    else if (diff > 0) status = `Noch ${diff} ${rowWord(part, diff !== 1)} bis dahin`;
+    else { status = `War in ${rw} ${row} dran`; due = true; }
+  }
+  const exp = st.afterEv.length ? ` · danach ${st.afterEv[st.next]} M` : '';
+  return `<div class="card shape-card">
+    <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span><span class="pill">${st.done}/${total}</span></div>
+    <div class="shape-next">${rw} ${row}: ${evVerb(ev)}</div>
+    <div class="shape-sub">${ev.kind === 'kette' ? `am Anfang der ${rw}` : 'laut Anleitung'}${exp}</div>
+    ${status ? `<div class="log-hint ${due ? 'due' : ''}">${status}</div>` : ''}
+    <div class="btn-row"><button class="btn primary big" data-c="shape-log">${icon('clip')}<span>Notieren</span></button>
+      <button class="btn big" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>
+  </div>`;
+}
+
+// Nächstes Ereignis des Ablaufs notieren (Fenster ist vorausgefüllt)
+async function shapeLog(p, part) {
+  const st = shapingState(p, part);
+  if (!st || st.needSize || st.next < 0) return false;
+  const ev = st.sh.events[st.next];
+  const row = part.mode === 'cm' ? rowsFromCm(p, part.cm || 0) : st.planned(st.next);
+  const c = row != null ? cmFromRows(p, row) : null;
+  const e = { id: uid(), kind: ev.kind, count: ev.count, both: ev.both, note: '', row, cm: part.mode === 'cm' ? (part.cm || 0) : (c === null ? null : Math.round(c * 10) / 10), stepId: st.step.id, ev: st.next };
+  // Maschenzahl aus der Anleitung übernehmen, falls noch nicht mitgezählt
+  const autoStart = stitchCount(part) === null && st.sh.before !== null && st.next === 0;
+  if (autoStart) part.stitchStart = st.sh.before - logOf(part).reduce((a, x) => a + logDelta(x), 0);
+  if (await logDialog(p, part, e, true)) {
+    logOf(part).push(e);
+    await save(p);
+    toast(autoStart ? `Notiert · Maschenzahl ${st.sh.before} M aus der Anleitung übernommen` : 'Notiert');
+    return true;
+  }
+  if (autoStart) part.stitchStart = null;
+  return false;
+}
+
+function shapeAllDialog(p, part) {
+  const st = shapingState(p, part);
+  if (!st || st.needSize) return;
+  const doneIdx = new Set(logOf(part).filter((e) => e.stepId === st.step.id).map((e) => e.ev));
+  modal({
+    title: `Ablauf · Schritt ${st.nr}`,
+    body: `<p class="muted">${esc(stepText(st.step))}</p>
+      ${st.sh.before !== null ? `<p><strong>${st.sh.before} M</strong> vorher → <strong>${st.sh.after} M</strong> nachher</p>` : ''}
+      <ul class="shape-list">${st.sh.events.map((ev, i) => `<li class="${doneIdx.has(i) ? 'done' : i === st.next ? 'next' : ''}">
+        <span class="n">${doneIdx.has(i) ? '✓' : i + 1}</span><span>${rowWord(part)} ${st.planned(i)}: ${evText(ev)}</span>
+        ${st.afterEv.length ? `<span class="after">${st.afterEv[i]} M</span>` : ''}</li>`).join('')}</ul>
+      <p class="muted">Abketten geht nur am Reihenanfang, deshalb kommt bei „beidseitig“ erst die eine Seite und in der nächsten Reihe die andere. Die Reihen richten sich nach deinem ersten Eintrag.</p>`,
+    actions: [{ label: 'Schließen', kind: 'primary', value: null }],
+  });
 }
 
 // Soll-Maschenzahl laut Fahrplan: vor und nach dem aktuellen Schritt
-function expectedStitches(part) {
+function expectedStitches(p, part) {
   const steps = part.steps || [];
   const i = steps.findIndex((x) => !x.done);
   const step = i >= 0 ? steps[i] : null;
-  const info = stepStitches(step);
+  const info = stepStitches(p, step);
   let before = info ? info.before : null;
   if (before === null) {
     // sonst: was der letzte erledigte Schritt als Ergebnis nennt
     for (let j = (i < 0 ? steps.length : i) - 1; j >= 0; j--) {
-      const x = stepStitches(steps[j]);
+      const x = stepStitches(p, steps[j]);
       if (x) { before = x.after; break; }
     }
   }
@@ -1414,7 +1579,7 @@ function expectedStitches(part) {
 // Startzahl der Maschen für ein Teil
 async function stitchDialog(p, part) {
   const has = part.stitchStart !== null && part.stitchStart !== undefined;
-  const ex = expectedStitches(part);
+  const ex = expectedStitches(p, part);
   const sugg = [];
   if (ex.before !== null) sugg.push([ex.before, ex.step ? `vor Schritt ${ex.nr}` : 'nach dem letzten Schritt']);
   if (ex.after !== null && ex.after !== ex.before) sugg.push([ex.after, `nach Schritt ${ex.nr}`]);

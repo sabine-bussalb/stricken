@@ -562,10 +562,36 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 /* ---------- Handy: alles untereinander ---------- */
 @media (max-width: 640px) {
   .counter-grid { grid-template-columns: 1fr; }
-  .knit-layout { grid-template-rows: minmax(260px, 45vh) auto; }
+  /* Anleitung groß, Zähler darunter (nach unten scrollen) */
+  .knit-layout { grid-template-rows: auto auto; }
+  .instr-pane { height: calc(100dvh - 190px - env(safe-area-inset-top)); min-height: 420px; }
+  .viewer-head { padding: 6px 8px; gap: 8px; }
+  .viewer-head .segmented button > span:not(.count) { display: none; }
+  .viewer-head .segmented button { padding: 0 12px; }
+  .viewer-toolbar { padding: 4px 6px; gap: 2px; justify-content: space-between; flex-wrap: nowrap; }
+  .viewer-toolbar .icon-btn { width: 40px; height: 44px; }
+  .viewer-toolbar .tb-label { min-width: 0; font-size: 14px; padding: 0 2px; white-space: nowrap; }
+  .viewer-toolbar .tb-hint { display: none; }
+  .viewer-toolbar .tb-group { gap: 0; }
   .big-number { font-size: 72px; }
   .btn-huge { min-height: 88px; font-size: 28px; }
   .rem-remaining { font-size: 26px; }
   .knit-screen .topbar .topbar-title, .plan-screen .topbar .topbar-title { flex-basis: auto; }
   .step-now-row { flex-direction: column; align-items: stretch; }
 }
+
+/* ---------- Ablauf aus der Anleitung ---------- */
+.shape-card { padding: 14px 16px; border-color: var(--accent); }
+.shape-next { font-size: 22px; font-weight: 900; margin-top: 8px; }
+.shape-sub { color: var(--muted); font-size: 15px; margin-top: 2px; }
+.shape-card .log-hint { margin-top: 10px; }
+.shape-card .btn-row { margin-top: 12px; }
+.shape-card .btn-row .btn.primary { flex: 1; }
+.shape-list { list-style: none; padding: 0; margin: 0; }
+.shape-list li { display: flex; gap: 10px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.shape-list li .n { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--sand); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; }
+.shape-list li.done { color: var(--muted); }
+.shape-list li.done .n { background: var(--accent); color: #fff; }
+.shape-list li.next { font-weight: 800; color: var(--accent); }
+.shape-list li span:nth-child(2) { flex: 1; }
+.shape-list li .after { color: var(--muted); font-weight: 700; font-variant-numeric: tabular-nums; }

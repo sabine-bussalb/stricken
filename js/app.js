@@ -911,23 +911,7 @@ function renderKnit(p) {
         if (msg) { toast(msg); renderCounter(); }
         break;
       }
-      case 'side': {
-        const st = shapingState(p, part);
-        if (!st || st.needSize || st.unsure || st.off || !st.confirmed || st.next < 0) break;
-        const cur = { ...sidesOf(st) };
-        cur[b.dataset.side] = !cur[b.dataset.side];
-        if (cur.L && cur.R) {
-          // beide Seiten fertig → wie „Erledigt“ eintragen
-          st.step.sides = null;
-          const msg = await shapeMark(p, part, st.next);
-          if (msg) toast(msg); else { st.step.sides = cur; await save(p); }
-        } else {
-          st.step.sides = cur.L || cur.R ? cur : null;
-          await save(p);
-        }
-        renderCounter();
-        break;
-      }
+      case 'side': await toggleSide(p, part, b.dataset.side); renderCounter(); break;
       case 'shape-all': shapeAllDialog(p, part, false, renderCounter); break;
       case 'shape-on': { const st = (part.steps || []).find((x) => !x.done); if (st) { st.shapeOff = false; save(p); renderCounter(); } break; }
       case 'shape-size': p.patternSize = +b.dataset.size; save(p); toast(`${p.patternSize + 1}. Größe gewählt. Gilt für alle Schritte dieses Projekts.`); renderCounter(); break;
@@ -1527,6 +1511,22 @@ function shapeCardHtml(p, part) {
 
 // Beidseitig ab-/zunehmen: jede Seite einzeln antippen. Stand bleibt am Schritt gespeichert.
 const sidesOf = (st) => (st.step.sides && st.step.sides.ev === st.next ? st.step.sides : { ev: st.next, L: false, R: false });
+// Eine Seite an- oder abhaken (Karte und Ablauf-Liste). Beide Seiten → Eintrag wie „Erledigt“.
+async function toggleSide(p, part, side) {
+  const st = shapingState(p, part);
+  if (!st || st.needSize || st.unsure || st.off || !st.confirmed || st.next < 0) return;
+  const cur = { ...sidesOf(st) };
+  cur[side] = !cur[side];
+  if (cur.L && cur.R) {
+    st.step.sides = null;
+    const msg = await shapeMark(p, part, st.next);
+    if (msg) toast(msg); else { st.step.sides = cur; await save(p); }
+  } else {
+    st.step.sides = cur.L || cur.R ? cur : null;
+    await save(p);
+  }
+}
+
 function sidesHtml(st, ev) {
   const { L, R } = sidesOf(st);
   const verb = ev.kind === 'zu' ? 'zugenommen' : 'abgenommen';
@@ -1592,6 +1592,17 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
     const { doneIdx } = st;
     return st.sh.events.map((ev, i) => {
       const done = doneIdx.has(i);
+      if (!checking && !done && i === st.next && ev.both && ev.kind !== 'kette') {
+        const { L, R } = sidesOf(st);
+        const verb = ev.kind === 'zu' ? 'zugenommen' : 'abgenommen';
+        const sb = (k, label, on) => `<button type="button" class="btn side-btn ${on ? 'on' : ''}" data-sside="${k}" aria-pressed="${on}">${on ? icon('check') : ''}<span>${label}</span></button>`;
+        return `<li><div class="shape-row next with-sides">
+          <div class="sr-top"><span class="n">${i + 1}</span>
+            <span class="t">${rowWord(part)} ${st.planned(i)}: ${evVerb(ev)}</span>
+            ${st.afterEv.length ? `<span class="after">${st.afterEv[i]} M</span>` : ''}</div>
+          ${L !== R ? `<div class="side-note">${L ? 'Links' : 'Rechts'} ${verb} ✓ · jetzt noch ${L ? 'rechts' : 'links'}</div>` : ''}
+          <div class="side-row">${sb('L', 'Links', L)}${sb('R', 'Rechts', R)}</div></div></li>`;
+      }
       return `<li><button type="button" class="shape-row ${done ? 'done' : !checking && i === st.next ? 'next' : ''}" data-ev="${i}" aria-pressed="${done}" ${checking ? 'disabled' : ''}>
         <span class="n">${done ? icon('check') : i + 1}</span>
         <span class="t">${rowWord(part)} ${st.planned(i)}: ${done ? evText(ev) : evVerb(ev)}</span>
@@ -1612,7 +1623,7 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
       ${ins ? `<div class="btn-row"><button type="button" class="btn" data-pdf="1">${icon('pdf')}<span>In der PDF zeigen${src.page ? ` (Seite ${src.page})` : ''}</span></button></div>` : ''}
       ${checking
         ? '<p class="shape-tip">' + icon('check') + '<span>Vergleiche die Zahlen mit deiner Anleitung. Stimmt alles, tippe auf „Stimmt“. Danach kannst du die Zeilen abhaken.</span></p>'
-        : '<p class="shape-tip">' + icon('check') + '<span>Tippe auf eine Zeile, wenn du sie gestrickt hast. Sie wird grün. Nochmal tippen macht es rückgängig.</span></p>'}
+        : '<p class="shape-tip">' + icon('check') + '<span>Tippe auf eine Zeile, wenn du sie gestrickt hast. Sie wird grün. Nochmal tippen macht es rückgängig. Beim beidseitigen Ab- oder Zunehmen tippst du in der aktuellen Zeile „Links“ und „Rechts“ einzeln an.</span></p>'}
       <ul class="shape-list" id="shape-list">${listHtml()}</ul>
       <p class="muted">Abketten geht nur am Reihenanfang, deshalb kommt bei „beidseitig abketten“ erst die eine Seite und in der nächsten Reihe die andere. Beim beidseitigen Ab- oder Zunehmen sind beide Ränder in derselben Reihe.</p>`,
     actions: checking
@@ -1623,6 +1634,13 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
     onMount: (el, close) => {
       el.addEventListener('click', (e) => { if (e.target.closest('[data-pdf]')) close('pdf'); });
       el.querySelector('#shape-list').addEventListener('click', async (e) => {
+        const sbtn = e.target.closest('[data-sside]');
+        if (sbtn && !checking) {
+          await toggleSide(p, part, sbtn.dataset.sside);
+          el.querySelector('#shape-list').innerHTML = listHtml();
+          onChange();
+          return;
+        }
         const b = e.target.closest('[data-ev]');
         if (!b || checking) return;
         const i = +b.dataset.ev;

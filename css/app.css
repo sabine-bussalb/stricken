@@ -502,3 +502,58 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
   .btn-huge { min-height: 96px; }
   .counter-side { gap: 10px; }
 }
+
+/* ---------- Strickprotokoll ---------- */
+.counter-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.counter-col .card + .card { margin-top: 0; }
+.log-btn { width: 100%; margin-top: 12px; background: var(--accent-light); border-color: var(--accent-light); color: var(--accent); }
+.log-btn:active { background: #efd0db; }
+.log-card { padding: 14px 16px; }
+.stitch-pill {
+  border: 0; border-radius: 999px; padding: 4px 14px; min-height: 36px; cursor: pointer;
+  background: var(--accent); color: #fff; font-weight: 900; font-size: 17px; letter-spacing: 0; text-transform: none;
+}
+.log-hint { margin-top: 8px; padding: 8px 12px; border-radius: var(--radius-s); background: var(--sand); font-weight: 700; font-size: 15px; }
+.log-hint.due { background: var(--accent); color: #fff; }
+.log-empty { margin: 8px 0 0; font-size: 15px; }
+.log-list { list-style: none; padding: 0; margin: 10px 0 0; }
+.log-list li + li { border-top: 1px solid var(--line); }
+.log-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--tap); padding: 8px 4px;
+  border: 0; background: none; text-align: left; cursor: pointer; border-radius: 10px;
+}
+.log-item:active { background: var(--sand); }
+.log-text { flex: 1; min-width: 0; }
+.log-text small { display: block; color: var(--muted); font-size: 14px; }
+.log-delta { flex: none; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+.log-item.k-zu .log-delta { color: #2F6B3A; }
+.log-after { flex: none; min-width: 64px; text-align: right; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.log-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.log-foot:empty { display: none; }
+.log-section { margin-top: 26px; padding-top: 18px; border-top: 1.5px solid var(--line); }
+.log-list.full { background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); padding: 4px 12px; margin-bottom: 16px; }
+.stitch-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.stitch-row > span { flex: 1; }
+.stitch-row .accent { color: var(--accent); }
+
+.ld-rowpick { margin: -6px 0 14px; }
+.ld-rowpick .chip { font-size: 14px; }
+.ld-kind { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ld-kind .btn.on, .ld-quick .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ld-count { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.ld-count input { width: 110px; text-align: center; font-size: 34px; font-weight: 900; min-height: 64px; }
+.ld-quick { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 10px; }
+.ld-quick .btn { min-height: 56px; font-size: 20px; padding: 0; }
+.switch-row {
+  display: flex; align-items: center; gap: 14px; width: 100%; margin-bottom: 14px; padding: 12px 16px; min-height: 64px;
+  border: 1.5px solid var(--line); border-radius: var(--radius-s); background: #fff; text-align: left; cursor: pointer;
+}
+.switch-row > span:first-child { flex: 1; }
+.switch-row strong { display: block; font-size: 18px; }
+.switch-row small { color: var(--muted); font-size: 14px; }
+.switch { flex: none; position: relative; width: 60px; height: 36px; border-radius: 999px; background: var(--line); transition: background .15s; }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 30px; height: 30px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(42, 31, 34, .25); transition: transform .15s; }
+.switch-row.on { border-color: var(--accent); background: var(--accent-light); }
+.switch-row.on .switch { background: var(--accent); }
+.switch-row.on .switch::after { transform: translateX(24px); }
+.modal-actions .btn.big { min-height: 56px; }

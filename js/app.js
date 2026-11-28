@@ -33,7 +33,7 @@ function blankProject() {
   };
 }
 function newPart(name) {
-  return { id: uid(), name, mode: 'rows', rounds: false, rows: 0, cm: 0, repeat: { name: 'Wiederholung', current: 0, total: 0 }, steps: [] };
+  return { id: uid(), name, mode: 'rows', rounds: false, rows: 0, cm: 0, repeat: { name: 'Wiederholung', current: 0, total: 0 }, steps: [], log: [], stitchStart: null };
 }
 const getProject = (id) => S.projects.find((p) => p.id === id);
 function currentPart(p) {
@@ -202,7 +202,7 @@ async function duplicateProject(p) {
   c.parts = c.parts.map((x) => {
     const nid = uid();
     partMap[x.id] = nid;
-    return { ...x, id: nid, rows: 0, cm: 0, repeat: { ...x.repeat, current: 0 }, steps: x.steps.map((s) => ({ ...s, id: uid(), done: false })) };
+    return { ...x, id: nid, rows: 0, cm: 0, log: [], repeat: { ...x.repeat, current: 0 }, steps: x.steps.map((s) => ({ ...s, id: uid(), done: false })) };
   });
   c.currentPartId = c.parts[0] ? c.parts[0].id : null;
   await save(c);
@@ -232,7 +232,7 @@ async function backupDialog() {
   modal({
     title: 'Sicherung',
     body: `
-      <p>Eine Sicherung speichert <strong>alle Projekte samt PDFs, Fotos und Zählerständen</strong> in einer einzigen Datei. Lege sie in der Dateien-App ab (am besten in iCloud Drive) oder schick sie per AirDrop an deinen Mac.</p>
+      <p>Eine Sicherung speichert <strong>alle Projekte samt PDFs, Fotos, Zählerständen und Strickprotokollen</strong> in einer einzigen Datei. Lege sie in der Dateien-App ab (am besten in iCloud Drive) oder schick sie per AirDrop an deinen Mac.</p>
       <p class="backup-date">${icon('shield')}<span>${backupLine()}</span></p>
       ${usage}
       <div class="stack">
@@ -469,8 +469,8 @@ function renderForm(orig) {
     const pd = t.closest('[data-pdel]');
     if (pd) {
       const x = d.parts.find((y) => y.id === pd.dataset.pdel);
-      const hasData = x.rows || x.cm || x.steps.length;
-      if (hasData && !(await confirmBox('Teil löschen?', `„${esc(x.name)}“ hat schon einen Zählerstand oder Schritte. Wirklich löschen?`, 'Löschen', true))) return;
+      const hasData = x.rows || x.cm || x.steps.length || (x.log && x.log.length);
+      if (hasData && !(await confirmBox('Teil löschen?', `„${esc(x.name)}“ hat schon einen Zählerstand, Schritte oder ein Protokoll. Wirklich löschen?`, 'Löschen', true))) return;
       d.parts = d.parts.filter((y) => y !== x);
       dirty = true;
       return renderParts();
@@ -760,7 +760,8 @@ function renderKnit(p) {
         <div class="btn-row two">
           <button class="btn" data-c="minus">${icon('minus')}<span>1 ${part.rounds ? 'Runde' : 'Reihe'}</span></button>
           <button class="btn" data-c="reset">${icon('reset')}<span>Auf 0 setzen</span></button>
-        </div>`;
+        </div>
+        <button class="btn big log-btn" data-c="log-add">${icon('clip')}<span>Notieren</span></button>`;
     } else {
       const r2 = rowsFromCm(p, part.cm || 0);
       counter = `
@@ -773,8 +774,25 @@ function renderKnit(p) {
           <button class="btn big" data-c="cm-minus">${icon('minus')}<span>0,5 cm</span></button>
           <button class="btn primary big" data-c="cm-plus">${icon('plus')}<span>0,5 cm</span></button>
         </div>
-        <div class="btn-row"><button class="btn" data-c="reset">${icon('reset')}<span>Auf 0 setzen</span></button></div>`;
+        <div class="btn-row"><button class="btn" data-c="reset">${icon('reset')}<span>Auf 0 setzen</span></button></div>
+        <button class="btn big log-btn" data-c="log-add">${icon('clip')}<span>Notieren</span></button>`;
     }
+
+    const log = sortedLog(p, part);
+    const sc = stitchCount(part);
+    const hints = logHints(p, part);
+    const logCard = `
+      <div class="card log-card">
+        <div class="rem-head">${icon('clip')}<span>Protokoll</span>
+          ${sc !== null ? `<button class="stitch-pill" data-c="stitches" aria-label="Maschenzahl ändern">${sc} M</button>` : ''}</div>
+        ${hints.map((h) => `<div class="log-hint ${h.due ? 'due' : ''}">${h.txt}</div>`).join('')}
+        ${log.length ? `<ul class="log-list">${log.slice(0, 4).map((e) => logItemHtml(p, part, e)).join('')}</ul>`
+          : '<p class="muted log-empty">Noch keine Einträge. Tippe auf „Notieren“, wenn du ab- oder zunimmst.</p>'}
+        <div class="log-foot">
+          ${log.length > 4 ? `<button class="btn small" data-c="log-all">${icon('list')}<span>Alle ${log.length} Einträge</span></button>` : ''}
+          ${sc === null ? `<button class="btn small" data-c="stitches">${icon('plus')}<span>Maschenzahl mitzählen</span></button>` : ''}
+        </div>
+      </div>`;
 
     const rp = part.repeat || { name: 'Wiederholung', current: 0, total: 0 };
     const repeat = `
@@ -831,7 +849,7 @@ function renderKnit(p) {
         <button class="chip ${part.rounds ? 'on' : ''}" data-c="rounds" aria-pressed="${part.rounds}">In Runden</button>
       </div>
       <div class="counter-grid">
-        <div class="counter-main">${counter}</div>
+        <div class="counter-col"><div class="counter-main">${counter}</div>${logCard}</div>
         <div class="counter-side">${remCard}${stepCard}${repeat}</div>
       </div>`;
 
@@ -859,6 +877,8 @@ function renderKnit(p) {
   };
 
   cp.onclick = async (e) => {
+    const lg = e.target.closest('[data-log]');
+    if (lg) { if (await editLogEntry(p, part, lg.dataset.log)) renderCounter(); return; }
     const b = e.target.closest('[data-c]');
     if (!b) return;
     switch (b.dataset.c) {
@@ -878,6 +898,9 @@ function renderKnit(p) {
       case 'rep-plus': part.repeat.current += 1; save(p); renderCounter(); break;
       case 'rep-minus': part.repeat.current = Math.max(0, part.repeat.current - 1); save(p); renderCounter(); break;
       case 'rep-edit': await repeatDialog(p, part); renderCounter(); break;
+      case 'log-add': if (await addLogEntry(p, part)) renderCounter(); break;
+      case 'log-all': go(`#/projekt/${p.id}/fahrplan`); break;
+      case 'stitches': if (await stitchDialog(p, part)) renderCounter(); break;
       case 'step-done': {
         const s = part.steps.find((x) => x.id === b.dataset.step);
         if (s) { s.done = true; save(p); lastKey = reachedKey(nextReminder(p, part)); toast(`„${s.title}“ erledigt`); renderCounter(); }
@@ -973,7 +996,28 @@ function renderPlan(p) {
       <div class="plan-add">
         <button class="btn primary big" data-a="step-add">${icon('plus')}<span>Schritt hinzufügen</span></button>
         ${importSources(p).length ? `<button class="btn big" data-a="step-import">${icon('pdf')}<span>Aus Anleitung übernehmen</span></button>` : ''}
-      </div>`;
+      </div>
+      ${logSectionHtml()}`;
+  };
+
+  const logSectionHtml = () => {
+    const log = sortedLog(p, part);
+    const sc = stitchCount(part);
+    const after = runningStitches(p, part);
+    return `<section class="log-section">
+      <div class="plan-head">
+        <h2>Protokoll · ${esc(part.name)}</h2>
+        <span class="pill">${log.length}</span>
+      </div>
+      <div class="stitch-row">
+        ${sc !== null
+          ? `<span>Start <strong>${part.stitchStart} M</strong> · jetzt <strong class="accent">${sc} M</strong></span><button class="btn small" data-a="stitches">${icon('edit')}<span>Maschenzahl</span></button>`
+          : `<span class="muted">Maschenzahl wird nicht mitgezählt.</span><button class="btn small" data-a="stitches">${icon('plus')}<span>Maschenzahl mitzählen</span></button>`}
+      </div>
+      ${log.length ? `<ul class="log-list full">${log.map((e) => logItemHtml(p, part, e, sc !== null ? after[e.id] : undefined)).join('')}</ul>`
+        : `<p class="muted">Noch keine Einträge für „${esc(part.name)}“. Im Bildschirm „Stricken“ tippst du dafür auf „Notieren“.</p>`}
+      <div class="plan-add"><button class="btn big" data-a="log-add">${icon('clip')}<span>Eintrag hinzufügen</span></button></div>
+    </section>`;
   };
 
   const renderRight = () => {
@@ -1008,6 +1052,8 @@ function renderPlan(p) {
     if (top) { commonTopActions(p, top.dataset.act, () => { renderLeft(); }); return; }
     const pt = t.closest('[data-part]');
     if (pt) { p.currentPartId = pt.dataset.part; save(p); return renderLeft(); }
+    const lg = t.closest('[data-log]');
+    if (lg) { if (await editLogEntry(p, part, lg.dataset.log)) renderLeft(); return; }
     const tg = t.closest('[data-toggle]');
     if (tg) {
       const s = part.steps.find((x) => x.id === tg.dataset.toggle);
@@ -1056,6 +1102,8 @@ function renderPlan(p) {
     if (!a) return;
     switch (a.dataset.a) {
       case 'sort': sorting = !sorting; renderLeft(); break;
+      case 'log-add': if (await addLogEntry(p, part)) renderLeft(); break;
+      case 'stitches': if (await stitchDialog(p, part)) renderLeft(); break;
       case 'step-add': {
         const s = { id: uid(), title: '', desc: '', done: false, reminder: null };
         const r = await stepDialog(p, part, s, true);
@@ -1080,6 +1128,272 @@ function renderPlan(p) {
   renderLeft();
   renderRight();
   S.cleanup = () => { clearTimeout(noteTimer); save(p); };
+}
+
+// =====================================================================
+// STRICKPROTOKOLL: wann wie viele Maschen ab- oder zugenommen wurden
+// =====================================================================
+const LOG_KINDS = { ab: 'Abgenommen', zu: 'Zugenommen', kette: 'Abgekettet', sonst: 'Sonstiges' };
+const LOG_VERB = { ab: 'abgenommen', zu: 'zugenommen', kette: 'abgekettet' };
+const LOG_LAST = { ab: 'Letzte Abnahme', zu: 'Letzte Zunahme', kette: 'Letztes Abketten' };
+
+const logOf = (part) => part.log || (part.log = []);
+// Wie viele Maschen ändert ein Eintrag? Beidseitig zählt doppelt.
+const logDelta = (e) => (e.kind === 'zu' ? 1 : e.kind === 'ab' || e.kind === 'kette' ? -1 : 0) * (e.count || 0) * (e.both ? 2 : 1);
+function stitchCount(part) {
+  if (part.stitchStart === null || part.stitchStart === undefined) return null;
+  return logOf(part).reduce((a, e) => a + logDelta(e), part.stitchStart);
+}
+// Position eines Eintrags in Reihen oder cm (umgerechnet, wenn nötig)
+function logPos(p, e, unit) {
+  if (unit === 'row') return e.row ?? (e.cm != null ? rowsFromCm(p, e.cm) : null);
+  return e.cm ?? (e.row != null ? cmFromRows(p, e.row) : null);
+}
+// Neuester (höchste Reihe) zuerst
+function sortedLog(p, part) {
+  const k = (e) => logPos(p, e, 'row') ?? -1;
+  const c = (e) => logPos(p, e, 'cm') ?? -1;
+  return [...logOf(part)].sort((a, b) => (k(b) - k(a)) || (c(b) - c(a)) || ((b.at || 0) - (a.at || 0)));
+}
+// Laufende Maschenzahl nach jedem Eintrag (id → Zahl)
+function runningStitches(p, part) {
+  const out = {};
+  if (stitchCount(part) === null) return out;
+  let n = part.stitchStart;
+  [...sortedLog(p, part)].reverse().forEach((e) => { n += logDelta(e); out[e.id] = n; });
+  return out;
+}
+const stitchWord = (n) => `${n} M`;
+
+function logWhat(e) {
+  const side = e.both ? 'beidseitig ' : '';
+  if (e.kind === 'sonst') return e.count ? `${side}${e.count} M` : '';
+  return `${side}${e.count} M ${LOG_VERB[e.kind]}`;
+}
+function logPosLabel(part, e) {
+  const a = [];
+  if (e.row != null) a.push(`${rowWord(part)} ${e.row}`);
+  if (e.cm != null) a.push(`${fmt(e.cm)} cm`);
+  return a.join(' · ') || 'Ohne Reihe';
+}
+
+function logItemHtml(p, part, e, after) {
+  const what = logWhat(e);
+  const d = logDelta(e);
+  const main = [what, e.kind === 'sonst' && !what ? (e.note || 'Sonstiges') : ''].filter(Boolean).join('');
+  const note = e.note && !(e.kind === 'sonst' && !what) ? e.note : '';
+  return `<li><button type="button" class="log-item k-${e.kind}" data-log="${e.id}">
+    <span class="log-text"><strong>${esc(logPosLabel(part, e))}</strong> · ${esc(main)}${note ? `<small>${esc(note)}</small>` : ''}</span>
+    ${d ? `<span class="log-delta">${d > 0 ? '+' : '−'}${Math.abs(d)} M</span>` : ''}
+    ${after !== undefined ? `<span class="log-after">${stitchWord(after)}</span>` : ''}
+  </button></li>`;
+}
+
+// Hinweise wie „Letzte Abnahme vor 2 Reihen“ und ob die nächste wieder dran ist
+function logHints(p, part) {
+  const list = sortedLog(p, part);
+  const cmMode = part.mode === 'cm';
+  const unit = cmMode ? 'cm' : 'row';
+  const cur = cmMode ? (part.cm || 0) : (part.rows || 0);
+  const kinds = ['ab', 'zu', 'kette'].filter((k) => list.some((e) => e.kind === k));
+  // Abketten nur, wenn es der neueste Eintrag ist
+  const shown = kinds.filter((k) => k !== 'kette' || (list[0] && list[0].kind === 'kette'));
+  const amount = (v) => (cmMode ? `${fmt(v)} cm` : `${v} ${rowWord(part, v !== 1)}`);
+  const out = [];
+  for (const k of shown) {
+    const same = list.filter((e) => e.kind === k && logPos(p, e, unit) !== null);
+    if (!same.length) continue;
+    const last = logPos(p, same[0], unit);
+    const since = cmMode ? Math.round((cur - last) * 10) / 10 : cur - last;
+    if (since < 0) continue;
+    let txt = since === 0 ? `${LOG_LAST[k]} in dieser ${cmMode ? 'Höhe' : rowWord(part)}` : `${LOG_LAST[k]} vor ${amount(since)}`;
+    let due = false;
+    if (same[1]) {
+      const prev = logPos(p, same[1], unit);
+      const gap = cmMode ? Math.round((last - prev) * 10) / 10 : last - prev;
+      if (gap > 0) {
+        txt += ` · zuletzt alle ${amount(gap)}`;
+        if (cmMode) {
+          if (since >= gap) { txt += ' · jetzt wieder dran'; due = true; }
+          else txt += ` · noch ${fmt(Math.round((gap - since) * 10) / 10)} cm`;
+        } else {
+          const next = cur + 1;
+          const at = last + gap;
+          if (next === at) { txt += ` · in der nächsten ${rowWord(part)} (${at}) wieder dran`; due = true; }
+          else if (next > at) { txt += ` · wäre in ${rowWord(part)} ${at} dran gewesen`; due = true; }
+          else txt += ` · wieder in ${rowWord(part)} ${at}`;
+        }
+      }
+    }
+    out.push({ txt, due });
+  }
+  return out;
+}
+
+// Eintrag anlegen/ändern. Gibt true, 'delete' oder null zurück.
+function logDialog(p, part, e, isNew = false) {
+  let kind = e.kind || 'ab';
+  let count = e.count ?? 2;
+  let both = !!e.both;
+  let cmTouched = !isNew || part.mode === 'cm' || e.cm == null;
+  const rows = part.rows || 0;
+  const sc = stitchCount(part);
+  const base = sc === null ? null : sc - (isNew ? 0 : logDelta(e));
+  const rw = rowWord(part);
+  return modal({
+    title: isNew ? 'Notieren' : 'Eintrag ändern',
+    body: `
+      <div class="row2">
+        <label class="field"><span>${rw}</span><input type="text" inputmode="numeric" id="ld-row" value="${e.row ?? ''}" placeholder="z. B. 14"></label>
+        <label class="field"><span>cm (optional)</span><input type="text" inputmode="decimal" id="ld-cm" value="${e.cm != null ? fmt(e.cm) : ''}" placeholder="–"></label>
+      </div>
+      ${isNew && part.mode !== 'cm' ? `<div class="chips ld-rowpick">
+        <button type="button" class="chip" data-row="${rows}">${rw} ${rows} · fertig gestrickt</button>
+        <button type="button" class="chip" data-row="${rows + 1}">${rw} ${rows + 1} · strickst du gerade</button></div>` : ''}
+      <div class="field"><span>Art</span>
+        <div class="ld-kind">${Object.keys(LOG_KINDS).map((k) => `<button type="button" class="btn big" data-kind="${k}">${LOG_KINDS[k]}</button>`).join('')}</div>
+      </div>
+      <div class="field"><span>Anzahl Maschen</span>
+        <div class="ld-count">
+          <button type="button" class="btn round-btn" data-n="-1" aria-label="Eine weniger">${icon('minus')}</button>
+          <input type="text" inputmode="numeric" id="ld-n" value="${count}" aria-label="Anzahl Maschen">
+          <button type="button" class="btn round-btn primary" data-n="1" aria-label="Eine mehr">${icon('plus')}</button>
+        </div>
+        <div class="ld-quick">${[1, 2, 4, 6, 8].map((n) => `<button type="button" class="btn" data-q="${n}">${n}</button>`).join('')}</div>
+      </div>
+      <button type="button" class="switch-row" id="ld-both" role="switch">
+        <span><strong>Beidseitig</strong><small>am Anfang und am Ende der ${rw} (zählt doppelt)</small></span><span class="switch"></span>
+      </button>
+      <label class="field"><span>Notiz (optional)</span><input type="text" id="ld-note" value="${esc(e.note || '')}" placeholder="z. B. 2 M re zus. / überzogen" autocomplete="off"></label>
+      <div class="sd-preview" id="ld-preview"></div>`,
+    actions: [
+      ...(isNew ? [] : [{ label: 'Löschen', kind: 'danger-text left', handler: async () => ((await confirmBox('Eintrag löschen?', `„${esc(logPosLabel(part, e))} · ${esc(logWhat(e) || e.note || 'Sonstiges')}“ wird aus dem Protokoll gelöscht.`, 'Löschen', true)) ? 'delete' : false) }]),
+      { label: 'Abbrechen', value: null },
+      {
+        label: 'Speichern', kind: 'primary big',
+        handler: (el) => {
+          const rv = el.querySelector('#ld-row').value.trim();
+          const cv = el.querySelector('#ld-cm').value.trim();
+          const row = rv === '' ? null : num(rv);
+          const cm = cv === '' ? null : num(cv);
+          if (row !== null && !(row >= 0)) { toast(`Bitte gib eine gültige ${rw} ein.`); return false; }
+          if (cm !== null && !(cm >= 0)) { toast('Bitte gib gültige cm ein.'); return false; }
+          if (row === null && cm === null) { toast(`Bitte gib die ${rw} oder die cm ein.`); return false; }
+          const n = Math.max(0, Math.round(num(el.querySelector('#ld-n').value) || 0));
+          if (kind !== 'sonst' && n < 1) { toast('Bitte gib an, wie viele Maschen.'); return false; }
+          const note = el.querySelector('#ld-note').value.trim();
+          if (kind === 'sonst' && !n && !note) { toast('Bitte schreib eine Notiz oder gib Maschen an.'); return false; }
+          Object.assign(e, { kind, count: n, both: n ? both : false, note, row: row === null ? null : Math.round(row), cm: cm === null ? null : Math.round(cm * 10) / 10 });
+          if (!e.at) e.at = Date.now();
+          return true;
+        },
+      },
+    ],
+    onMount: (el) => {
+      const rowIn = el.querySelector('#ld-row');
+      const cmIn = el.querySelector('#ld-cm');
+      const nIn = el.querySelector('#ld-n');
+      const update = () => {
+        el.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('on', b.dataset.kind === kind));
+        const sw = el.querySelector('#ld-both');
+        sw.setAttribute('aria-checked', String(both));
+        sw.classList.toggle('on', both);
+        count = Math.max(0, Math.round(num(nIn.value) || 0));
+        el.querySelectorAll('[data-q]').forEach((b) => b.classList.toggle('on', +b.dataset.q === count));
+        el.querySelectorAll('[data-row]').forEach((b) => b.classList.toggle('on', b.dataset.row === rowIn.value.trim()));
+        const tmp = { kind, count, both: count ? both : false };
+        const d = logDelta(tmp);
+        let txt = '';
+        if (kind !== 'sonst' && count) {
+          txt = `${both ? `${count} M × 2 = ` : ''}${Math.abs(d)} M ${d < 0 ? 'weniger' : 'mehr'}`;
+          if (base !== null) txt += ` · danach ${base + d} M`;
+        } else if (base !== null && d === 0) txt = `Maschenzahl bleibt bei ${base} M`;
+        el.querySelector('#ld-preview').innerHTML = txt ? `${icon('list')}<div>${txt}</div>` : '';
+      };
+      const syncCm = () => {
+        if (cmTouched) return;
+        const r = num(rowIn.value);
+        const c = r !== null ? cmFromRows(p, r) : null;
+        cmIn.value = c !== null ? fmt(c) : '';
+      };
+      cmIn.addEventListener('input', () => { cmTouched = true; });
+      rowIn.addEventListener('input', () => { syncCm(); update(); });
+      nIn.addEventListener('input', update);
+      nIn.addEventListener('focus', () => nIn.select());
+      el.addEventListener('click', (ev) => {
+        const t = ev.target;
+        const k = t.closest('[data-kind]');
+        if (k) { kind = k.dataset.kind; return update(); }
+        const n = t.closest('[data-n]');
+        if (n) { nIn.value = Math.max(0, count + Number(n.dataset.n)); return update(); }
+        const q = t.closest('[data-q]');
+        if (q) { nIn.value = q.dataset.q; return update(); }
+        if (t.closest('#ld-both')) { both = !both; return update(); }
+        const r = t.closest('[data-row]');
+        if (r) { rowIn.value = r.dataset.row; syncCm(); update(); }
+      });
+      update();
+    },
+  });
+}
+
+// Neuen Eintrag mit sinnvollen Vorgaben anlegen (Art, Anzahl, beidseitig wie beim letzten Mal)
+async function addLogEntry(p, part) {
+  const last = sortedLog(p, part)[0];
+  const cmMode = part.mode === 'cm';
+  const e = {
+    id: uid(),
+    kind: last ? last.kind : 'ab',
+    count: last && last.count ? last.count : 2,
+    both: last ? !!last.both : true,
+    note: '',
+    row: cmMode ? rowsFromCm(p, part.cm || 0) : (part.rows || 0),
+    cm: cmMode ? (part.cm || 0) : (() => { const c = cmFromRows(p, part.rows || 0); return c === null ? null : Math.round(c * 10) / 10; })(),
+  };
+  if (await logDialog(p, part, e, true)) {
+    logOf(part).push(e);
+    await save(p);
+    toast('Notiert');
+    return true;
+  }
+  return false;
+}
+
+async function editLogEntry(p, part, id) {
+  const e = logOf(part).find((x) => x.id === id);
+  if (!e) return false;
+  const r = await logDialog(p, part, e);
+  if (r === 'delete') { part.log = logOf(part).filter((x) => x !== e); toast('Eintrag gelöscht'); }
+  if (r) { await save(p); return true; }
+  return false;
+}
+
+// Startzahl der Maschen für ein Teil
+async function stitchDialog(p, part) {
+  const has = part.stitchStart !== null && part.stitchStart !== undefined;
+  const r = await modal({
+    title: 'Maschenzahl',
+    body: `<p>Gib ein, mit wie vielen Maschen „${esc(part.name)}“ beginnt (bzw. wie viele du vor dem ersten Protokoll-Eintrag auf der Nadel hattest). Jeder Eintrag im Protokoll rechnet die Zahl dann weiter.</p>
+      <label class="field"><span>Maschen am Anfang</span><input type="text" inputmode="numeric" id="st-start" value="${has ? part.stitchStart : ''}" placeholder="z. B. 64"></label>
+      ${has ? `<p class="muted">Aktuell: <strong>${stitchCount(part)} M</strong></p>` : ''}`,
+    actions: [
+      ...(has ? [{ label: 'Nicht mehr mitzählen', kind: 'danger-text left', value: 'clear' }] : []),
+      { label: 'Abbrechen', value: null },
+      {
+        label: 'Speichern', kind: 'primary',
+        handler: (el) => {
+          const v = num(el.querySelector('#st-start').value);
+          if (!(v >= 0)) { toast('Bitte gib eine Maschenzahl ein.'); return false; }
+          return { v: Math.round(v) };
+        },
+      },
+    ],
+    onMount: (el) => setTimeout(() => el.querySelector('#st-start').focus(), 50),
+  });
+  if (!r) return false;
+  part.stitchStart = r === 'clear' ? null : r.v;
+  await save(p);
+  return true;
 }
 
 // =====================================================================

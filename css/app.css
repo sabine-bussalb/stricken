@@ -515,6 +515,7 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 }
 .log-hint { margin-top: 8px; padding: 8px 12px; border-radius: var(--radius-s); background: var(--sand); font-weight: 700; font-size: 15px; }
 .log-hint.due { background: var(--accent); color: #fff; }
+.log-hint.ok { background: #E3F0E5; color: #2F6B3A; }
 .log-empty { margin: 8px 0 0; font-size: 15px; }
 .log-list { list-style: none; padding: 0; margin: 10px 0 0; }
 .log-list li + li { border-top: 1px solid var(--line); }

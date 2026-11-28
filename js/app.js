@@ -781,16 +781,21 @@ function renderKnit(p) {
     const log = sortedLog(p, part);
     const sc = stitchCount(part);
     const hints = logHints(p, part);
+    const ex = expectedStitches(part);
+    if (sc !== null && ex.after !== null) {
+      const d = sc - ex.after;
+      hints.push({ ok: d === 0, txt: `Laut Anleitung nach Schritt ${ex.nr}: ${ex.after} M · ${d === 0 ? 'stimmt ✓' : d > 0 ? `noch ${d} M weniger` : `noch ${-d} M mehr`}` });
+    }
     const logCard = `
       <div class="card log-card">
         <div class="rem-head">${icon('clip')}<span>Protokoll</span>
           ${sc !== null ? `<button class="stitch-pill" data-c="stitches" aria-label="Maschenzahl ändern">${sc} M</button>` : ''}</div>
-        ${hints.map((h) => `<div class="log-hint ${h.due ? 'due' : ''}">${h.txt}</div>`).join('')}
+        ${hints.map((h) => `<div class="log-hint ${h.due ? 'due' : ''} ${h.ok ? 'ok' : ''}">${h.txt}</div>`).join('')}
         ${log.length ? `<ul class="log-list">${log.slice(0, 4).map((e) => logItemHtml(p, part, e)).join('')}</ul>`
           : '<p class="muted log-empty">Noch keine Einträge. Tippe auf „Notieren“, wenn du ab- oder zunimmst.</p>'}
         <div class="log-foot">
           ${log.length > 4 ? `<button class="btn small" data-c="log-all">${icon('list')}<span>Alle ${log.length} Einträge</span></button>` : ''}
-          ${sc === null ? `<button class="btn small" data-c="stitches">${icon('plus')}<span>Maschenzahl mitzählen</span></button>` : ''}
+          ${sc === null ? `<button class="btn small" data-c="stitches">${icon('plus')}<span>${ex.before !== null ? `Maschenzahl mitzählen (${ex.before} M)` : 'Maschenzahl mitzählen'}</span></button>` : ''}
         </div>
       </div>`;
 
@@ -1211,7 +1216,8 @@ function logHints(p, part) {
     if (same[1]) {
       const prev = logPos(p, same[1], unit);
       const gap = cmMode ? Math.round((last - prev) * 10) / 10 : last - prev;
-      if (gap > 0) {
+      // Abstand 1 Reihe = meist links und rechts nacheinander, kein Rhythmus
+      if (cmMode ? gap > 0 : gap > 1) {
         txt += ` · zuletzt alle ${amount(gap)}`;
         if (cmMode) {
           if (since >= gap) { txt += ' · jetzt wieder dran'; due = true; }
@@ -1368,13 +1374,57 @@ async function editLogEntry(p, part, id) {
   return false;
 }
 
+// Maschenzahl aus dem Text eines Schritts, z. B. „beids. 1x 8 M abk. = 120 M“
+// → nachher 120 M, vorher 136 M. Gibt null zurück, wenn nichts erkennbar ist.
+function stepStitches(st) {
+  if (!st) return null;
+  const desc = st.desc || '';
+  const full = desc || st.title || '';
+  const m = `${desc} ${st.title || ''}`.match(/=\s*(\d{1,4})\s*(?:M\b|Maschen)/);
+  const after = m ? +m[1] : null;
+  let per = 0;
+  for (const g of full.matchAll(/(\d{1,3})\s*[x×]\s*(\d{1,3})\s*M(?:aschen)?\b/gi)) per += g[1] * g[2];
+  if (!per) {
+    const g = full.match(/(\d{1,3})\s*M(?:aschen)?\.?\s+(?:abk|abn|zun|aufn)/i);
+    if (g) per = +g[1];
+  }
+  const both = /beids|beidseit|beiden seiten|jeder seite/i.test(full);
+  const dir = /zun(?:ehm|\.|\b)|aufnehm|aus dem querfaden/i.test(full) ? 1 : /abk|abkett|abn(?:ehm|\.|\b)|zus\.|zusammenstr/i.test(full) ? -1 : 0;
+  const before = after !== null && per && dir ? after - dir * per * (both ? 2 : 1) : null;
+  return after === null ? null : { after, before };
+}
+
+// Soll-Maschenzahl laut Fahrplan: vor und nach dem aktuellen Schritt
+function expectedStitches(part) {
+  const steps = part.steps || [];
+  const i = steps.findIndex((x) => !x.done);
+  const step = i >= 0 ? steps[i] : null;
+  const info = stepStitches(step);
+  let before = info ? info.before : null;
+  if (before === null) {
+    // sonst: was der letzte erledigte Schritt als Ergebnis nennt
+    for (let j = (i < 0 ? steps.length : i) - 1; j >= 0; j--) {
+      const x = stepStitches(steps[j]);
+      if (x) { before = x.after; break; }
+    }
+  }
+  return { step, nr: i + 1, before, after: info ? info.after : null };
+}
+
 // Startzahl der Maschen für ein Teil
 async function stitchDialog(p, part) {
   const has = part.stitchStart !== null && part.stitchStart !== undefined;
+  const ex = expectedStitches(part);
+  const sugg = [];
+  if (ex.before !== null) sugg.push([ex.before, ex.step ? `vor Schritt ${ex.nr}` : 'nach dem letzten Schritt']);
+  if (ex.after !== null && ex.after !== ex.before) sugg.push([ex.after, `nach Schritt ${ex.nr}`]);
+  const preset = has ? part.stitchStart : (sugg[0] ? sugg[0][0] : '');
   const r = await modal({
     title: 'Maschenzahl',
     body: `<p>Gib ein, mit wie vielen Maschen „${esc(part.name)}“ beginnt (bzw. wie viele du vor dem ersten Protokoll-Eintrag auf der Nadel hattest). Jeder Eintrag im Protokoll rechnet die Zahl dann weiter.</p>
-      <label class="field"><span>Maschen am Anfang</span><input type="text" inputmode="numeric" id="st-start" value="${has ? part.stitchStart : ''}" placeholder="z. B. 64"></label>
+      <label class="field"><span>Maschen am Anfang</span><input type="text" inputmode="numeric" id="st-start" value="${preset}" placeholder="z. B. 64"></label>
+      ${sugg.length ? `<div class="field"><span>Laut Fahrplan${ex.step ? ` (Schritt ${ex.nr}: „${esc(ex.step.title)}“)` : ''}</span>
+        <div class="chips">${sugg.map(([n, l]) => `<button type="button" class="chip" data-sn="${n}">${l}: ${n} M</button>`).join('')}</div></div>` : ''}
       ${has ? `<p class="muted">Aktuell: <strong>${stitchCount(part)} M</strong></p>` : ''}`,
     actions: [
       ...(has ? [{ label: 'Nicht mehr mitzählen', kind: 'danger-text left', value: 'clear' }] : []),
@@ -1388,7 +1438,14 @@ async function stitchDialog(p, part) {
         },
       },
     ],
-    onMount: (el) => setTimeout(() => el.querySelector('#st-start').focus(), 50),
+    onMount: (el) => {
+      const inp = el.querySelector('#st-start');
+      const mark = () => el.querySelectorAll('[data-sn]').forEach((b) => b.classList.toggle('on', b.dataset.sn === inp.value.trim()));
+      el.addEventListener('click', (e) => { const b = e.target.closest('[data-sn]'); if (b) { inp.value = b.dataset.sn; mark(); } });
+      inp.addEventListener('input', mark);
+      mark();
+      if (!sugg.length) setTimeout(() => inp.focus(), 50);
+    },
   });
   if (!r) return false;
   part.stitchStart = r === 'clear' ? null : r.v;

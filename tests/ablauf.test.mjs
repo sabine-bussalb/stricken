@@ -1,7 +1,7 @@
 // Prüft, ob die App Strick-Anweisungen richtig in einen Ablauf umrechnet.
 // Ausführen im Projektordner:  node tests/ablauf.test.mjs
 // Grundsatz: Lieber „unsicher“ als falsch rechnen. Neue Formulierungen hier ergänzen.
-import { parseShaping } from '../js/shaping.js';
+import { parseShaping, stitchChain } from '../js/shaping.js';
 import { applySize, detectSizes } from '../js/extract.js';
 
 // [Text, Größe (0 = erste) oder null, erwartet: {before, after, n} | "unsure" | "needSize" | null]
@@ -86,6 +86,31 @@ for (const [t, size, exp] of CASES) {
 }
 for (const [t, exp] of SIZES) { const got = detectSizes([{ text: t }]); check(JSON.stringify(got) === JSON.stringify(exp), t, exp, got); }
 for (const [t, i, n, exp] of APPLY) { const got = applySize(t, i, n); check(got === exp, t, exp, got); }
-const total = CASES.length + SIZES.length + APPLY.length;
+
+// Gegenprobe über mehrere Schritte (Ärmel 52/54): Anschlag 81 M muss zum Beginn der Schräge passen
+{
+  const P = { patternSize: 1 };
+  const steps = [
+    { title: '77 (81 - 85) M mit Nd. Nr. 4,5 anschlagen und im Bundmuster str.' },
+    { title: 'Nach 7 cm Bundmuster zu Nd. Nr. 5 wechseln und im Strukturmuster str.' },
+    { title: LG.aermel },
+    { title: LG.kugel },
+  ];
+  const c2 = stitchChain(P, steps, 2);
+  check(c2 && c2.count === 81 && c2.nr === 1, 'Gegenprobe Ärmelschräge', 81, c2);
+  const s2 = parseShaping(P, steps[2]);
+  check(s2.before === c2.count, 'Ärmelschräge beginnt beim Anschlag', c2.count, s2.before);
+  const c3 = stitchChain(P, steps, 3);
+  const s3 = parseShaping(P, steps[3]);
+  check(c3 && c3.count === 117 && s3.before === 117, 'Armkugel beginnt nach der Schräge', 117, [c3, s3.before]);
+  // Ein Druckfehler (z. B. 85 statt 81) muss auffallen
+  const bad = [{ title: '85 M anschlagen' }, { title: 'Für die Ärmelschräge beids. in jeder 8. R 10x 1 M, in jeder 6. R 8x 1 M zun. = 117 M.' }];
+  const cb = stitchChain({}, bad, 1);
+  check(cb.count !== parseShaping({}, bad[1]).before, 'Druckfehler fällt auf', 'ungleich', [cb.count, parseShaping({}, bad[1]).before]);
+  // „Wie das Rückenteil“ → unbekannt, keine falsche Gegenprobe
+  const v = stitchChain(P, [{ title: '161 M anschlagen' }, { title: 'Wie das Rückenteil str.' }], 2);
+  check(v === null, 'Wie das Rückenteil → keine Gegenprobe', null, v);
+}
+const total = CASES.length + SIZES.length + APPLY.length + 5;
 console.log(bad ? `${bad} von ${total} Prüfungen falsch` : `Alle ${total} Prüfungen richtig`);
 process.exit(bad ? 1 : 0);

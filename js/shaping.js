@@ -189,3 +189,31 @@ export function parseShaping(p, st) {
   const after = before !== null ? before + upTo(groups.length) : null;
   return { events, before, after, text };
 }
+
+// Text eines Schritts für die gewählte Größe. null = Größe fehlt oder passt nicht.
+export function sizedText(p, text) {
+  const { counts } = sizeInfo(text);
+  if (!counts.length) return text;
+  const ps = p.patternSize;
+  if (ps === null || ps === undefined || counts.some((c) => c !== counts[0]) || ps >= counts[0]) return null;
+  const t = textForSize(text, ps, counts[0]);
+  return t === text ? null : t;
+}
+
+// Gegenprobe: Welche Maschenzahl ergibt sich aus den Schritten davor?
+// „161 M … anschlagen“ oder das Ergebnis eines vorherigen Ablaufs. null = unbekannt.
+export function stitchChain(p, steps, i) {
+  let cur = null;
+  for (let j = 0; j < i && j < steps.length; j++) {
+    const st = steps[j];
+    const t = sizedText(p, stepText(st));
+    if (t === null) { cur = null; continue; }
+    if (/\bwie (?:das|beim|den|die|der)\s/i.test(t)) cur = null; // „Wie das Rückenteil str.“
+    const sh = parseShaping(p, st);
+    if (sh && sh.unsure) { cur = null; continue; }
+    if (sh && sh.events) { cur = sh.after !== null ? { count: sh.after, nr: j + 1, how: 'nach' } : null; continue; }
+    const a = t.match(/(\d+)\s*M(?:aschen)?\b(?:(?!\d+\s*M\b)[\s\S]){0,60}?(?:anschlag|auffass)/i);
+    if (a) cur = { count: +a[1], nr: j + 1, how: 'anschlag' };
+  }
+  return cur;
+}

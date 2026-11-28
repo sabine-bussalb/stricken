@@ -4,7 +4,7 @@ import { keepAwake } from './wakelock.js';
 import { Viewer, forgetPdf, getDoc } from './viewer.js';
 import { pdfLines, textLines, suggestSteps, stepFromText, detectSizes, stepForSize } from './extract.js';
 import { buildBackup, readBackup, restoreBackup } from './backup.js';
-import { parseShaping, stepText, logDelta } from './shaping.js';
+import { parseShaping, stepText, logDelta, stitchChain } from './shaping.js';
 import {
   uid, esc, num, fmt, fmtDate, clamp, cmFromRows, rowsFromCm, rowsPerCm, reminderLabel, nextReminder,
   stepProgress, storeFile, fileUrl, deleteFile, pickFiles, shrinkImage, modal, confirmBox, promptBox,
@@ -912,6 +912,7 @@ function renderKnit(p) {
         break;
       }
       case 'shape-all': shapeAllDialog(p, part, false, renderCounter); break;
+      case 'shape-on': { const st = (part.steps || []).find((x) => !x.done); if (st) { st.shapeOff = false; save(p); renderCounter(); } break; }
       case 'shape-size': p.patternSize = +b.dataset.size; save(p); toast(`${p.patternSize + 1}. Größe gewählt. Gilt für alle Schritte dieses Projekts.`); renderCounter(); break;
       case 'log-all': go(`#/projekt/${p.id}/fahrplan`); break;
       case 'stitches': if (await stitchDialog(p, part)) renderCounter(); break;
@@ -1398,6 +1399,7 @@ function stepStitches(p, st) {
 function shapingState(p, part) {
   const step = (part.steps || []).find((x) => !x.done);
   if (!step) return null;
+  if (step.shapeOff) return { step, nr: part.steps.indexOf(step) + 1, off: true };
   const sh = parseShaping(p, step);
   if (!sh) return null;
   if (sh.needSize) return { step, nr: part.steps.indexOf(step) + 1, needSize: sh.needSize, sample: sh.sample };
@@ -1415,11 +1417,26 @@ function shapingState(p, part) {
   // erwartete Maschenzahl nach jedem Ereignis
   const afterEv = [];
   if (sh.before !== null) { let n = sh.before; sh.events.forEach((ev) => { n += logDelta(ev); afterEv.push(n); }); }
-  return { step, nr: part.steps.indexOf(step) + 1, sh, next, done: doneIdx.size, doneIdx, stale, anchor, afterEv, planned: (i) => anchor + sh.events[i].row - 1 };
+  // Gegenprobe mit den Schritten davor und einmalige Bestätigung durch die Strickerin
+  const idx = part.steps.indexOf(step);
+  const chain = stitchChain(p, part.steps, idx);
+  const chainOk = chain && sh.before !== null ? chain.count === sh.before : null;
+  const key = `${stepText(step)}|${p.patternSize ?? ''}`;
+  const confirmed = step.shapeOk === key;
+  return { step, nr: idx + 1, sh, next, done: doneIdx.size, doneIdx, stale, anchor, afterEv, chain, chainOk, key, confirmed, planned: (i) => anchor + sh.events[i].row - 1 };
 }
 
 const evText = (ev) => `${ev.both ? 'beidseitig ' : ''}${ev.count} M ${LOG_VERB[ev.kind]}`;
 const evVerb = (ev) => `${ev.both ? 'beidseitig ' : ''}${ev.count} M ${{ kette: 'abketten', ab: 'abnehmen', zu: 'zunehmen' }[ev.kind]}`;
+
+function chainHtml(st) {
+  if (st.chainOk === null || st.chainOk === undefined) return '';
+  const c = st.chain;
+  const where = c.how === 'anschlag' ? `Schritt ${c.nr}: ${c.count} M angeschlagen` : `nach Schritt ${c.nr}: ${c.count} M`;
+  return st.chainOk
+    ? `<div class="log-hint ok">Gegenprobe ✓ passt zu ${where}</div>`
+    : `<div class="log-hint warn">⚠ Passt nicht zusammen: ${where}, dieser Ablauf beginnt aber mit ${st.sh.before} M. Bitte Anleitung und Größe prüfen.</div>`;
+}
 
 function shapeCardHtml(p, part) {
   const st = shapingState(p, part);
@@ -1432,6 +1449,13 @@ function shapeCardHtml(p, part) {
       <p class="shape-sub">Bitte nach der Anleitung stricken und mit „Notieren“ beim Zähler selbst eintragen.</p>
     </div>`;
   }
+  if (st.off) {
+    return `<div class="card shape-card unsure">
+      <div class="rem-head">${icon('list')}<span>Schritt ${st.nr}</span></div>
+      <p class="shape-sub">Ablauf für diesen Schritt ausgeschaltet. Bitte nach der Anleitung stricken und mit „Notieren“ eintragen.</p>
+      <div class="btn-row"><button class="btn small" data-c="shape-on">${icon('list')}<span>Ablauf wieder zeigen</span></button></div>
+    </div>`;
+  }
   if (st.needSize) {
     return `<div class="card shape-card">
       <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span></div>
@@ -1440,6 +1464,15 @@ function shapeCardHtml(p, part) {
     </div>`;
   }
   const total = st.sh.events.length;
+  if (!st.confirmed) {
+    return `<div class="card shape-card unsure">
+      <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span><span class="pill">${total} Einträge</span></div>
+      <div class="shape-next">Bitte einmal prüfen</div>
+      <p class="shape-sub">Vergleiche, ob die App die Anleitung richtig verstanden hat${st.sh.before !== null ? ` (${st.sh.before} → ${st.sh.after} M)` : ''}. Danach kannst du abhaken.</p>
+      ${chainHtml(st)}
+      <div class="btn-row"><button class="btn primary big" data-c="shape-all">${icon('check')}<span>Prüfen</span></button></div>
+    </div>`;
+  }
   if (st.next < 0) {
     return `<div class="card shape-card">
       <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span><span class="pill">${total}/${total}</span></div>
@@ -1466,6 +1499,7 @@ function shapeCardHtml(p, part) {
   return `<div class="card shape-card">
     <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span><span class="pill">${st.done}/${total}</span></div>
     ${staleHint}
+    ${st.chainOk === false ? chainHtml(st) : ''}
     <div class="shape-next">${rw} ${row}: ${evVerb(ev)}</div>
     <div class="shape-sub">${ev.kind === 'kette' ? `am Anfang der ${rw}` : 'laut Anleitung'}${exp}</div>
     ${status ? `<div class="log-hint ${due ? 'due' : ''}">${status}</div>` : ''}
@@ -1479,8 +1513,11 @@ function shapeChipHtml(p, part) {
   const st = shapingState(p, part);
   if (!st) return '';
   if (st.unsure) return `<span class="rem-chip warn-chip">⚠ <span>Kein Ablauf: ${esc(st.unsure)}</span></span>`;
+  if (st.off) return '';
   if (st.needSize) return `<span class="rem-chip warn-chip">${icon('list')}<span>Ablauf: bitte im Stricken-Bildschirm die Größe wählen</span></span>`;
   const total = st.sh.events.length;
+  if (st.chainOk === false) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">⚠ <span>Ablauf passt nicht zum Schritt davor – bitte prüfen</span></button>`;
+  if (!st.confirmed) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: bitte einmal prüfen</span></button>`;
   const nums = st.sh.before !== null ? ` · ${st.sh.before} → ${st.sh.after} M` : '';
   return `<button type="button" class="rem-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: ${st.done}/${total} notiert${nums}</span></button>`;
 }
@@ -1488,7 +1525,7 @@ function shapeChipHtml(p, part) {
 // Ein Ereignis des Ablaufs abhaken: wird sofort ins Protokoll eingetragen (ohne Fenster)
 async function shapeMark(p, part, i) {
   const st = shapingState(p, part);
-  if (!st || st.needSize || st.unsure || !st.sh.events[i]) return null;
+  if (!st || st.needSize || st.unsure || st.off || !st.confirmed || !st.sh.events[i]) return null;
   if (st.doneIdx.has(i)) return null;
   const ev = st.sh.events[i];
   const row = st.planned(i);
@@ -1515,40 +1552,79 @@ async function shapeUnmark(p, part, stepId, i) {
 
 function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
   const st0 = shapingState(p, part);
-  if (!st0 || st0.needSize || st0.unsure) return;
+  if (!st0 || st0.needSize || st0.unsure || st0.off) return;
+  const step = st0.step;
+  const checking = !st0.confirmed;
+  const src = step.src || null;
+  const ins = src && src.ins ? p.instructions.find((x) => x.id === src.ins) : null;
+  const original = src && src.raw ? src.raw : null;
   const listHtml = () => {
     const st = shapingState(p, part);
     const { doneIdx } = st;
     return st.sh.events.map((ev, i) => {
       const done = doneIdx.has(i);
-      return `<li><button type="button" class="shape-row ${done ? 'done' : i === st.next ? 'next' : ''}" data-ev="${i}" aria-pressed="${done}">
+      return `<li><button type="button" class="shape-row ${done ? 'done' : !checking && i === st.next ? 'next' : ''}" data-ev="${i}" aria-pressed="${done}" ${checking ? 'disabled' : ''}>
         <span class="n">${done ? icon('check') : i + 1}</span>
         <span class="t">${rowWord(part)} ${st.planned(i)}: ${done ? evText(ev) : evVerb(ev)}</span>
         ${st.afterEv.length ? `<span class="after">${st.afterEv[i]} M</span>` : ''}</button></li>`;
     }).join('');
   };
+  const sizeLine = p.patternSize !== null && p.patternSize !== undefined && original && original !== st0.sh.text
+    ? `<p class="muted">Gewählte Größe: ${p.patternSize + 1}. Angabe in der Anleitung${p.size ? ` (Projekt: Größe ${esc(p.size)})` : ''}</p>` : '';
   modal({
-    title: `Ablauf · Schritt ${st0.nr}`,
-    body: `<p class="muted">${esc(stepText(st0.step))}</p>
-      ${st0.sh.before !== null ? `<p><strong>${st0.sh.before} M</strong> vorher → <strong>${st0.sh.after} M</strong> nachher</p>` : ''}
-      <p class="shape-tip">${icon('check')}<span>Tippe auf eine Zeile, wenn du sie gestrickt hast. Sie wird grün. Nochmal tippen macht es rückgängig.</span></p>
+    title: `${checking ? 'Prüfen' : 'Ablauf'} · Schritt ${st0.nr}`,
+    wide: true,
+    body: `
+      ${original ? `<div class="cmp"><div class="cmp-label">So steht es in der Anleitung${src.page ? ` (Seite ${src.page})` : ''}</div><div class="cmp-text">${esc(original)}</div></div>` : ''}
+      <div class="cmp app"><div class="cmp-label">So hat die App es ${original ? 'für deine Größe ' : ''}verstanden</div><div class="cmp-text">${esc(st0.sh.text.trim())}</div>
+        ${st0.sh.before !== null ? `<div class="cmp-nums"><strong>${st0.sh.before} M</strong> vorher → <strong>${st0.sh.after} M</strong> nachher · ${st0.sh.events.length} Einträge</div>` : ''}</div>
+      ${sizeLine}
+      ${chainHtml(st0)}
+      ${ins ? `<div class="btn-row"><button type="button" class="btn" data-pdf="1">${icon('pdf')}<span>In der PDF zeigen${src.page ? ` (Seite ${src.page})` : ''}</span></button></div>` : ''}
+      ${checking
+        ? '<p class="shape-tip">' + icon('check') + '<span>Vergleiche die Zahlen mit deiner Anleitung. Stimmt alles, tippe auf „Stimmt“. Danach kannst du die Zeilen abhaken.</span></p>'
+        : '<p class="shape-tip">' + icon('check') + '<span>Tippe auf eine Zeile, wenn du sie gestrickt hast. Sie wird grün. Nochmal tippen macht es rückgängig.</span></p>'}
       <ul class="shape-list" id="shape-list">${listHtml()}</ul>
-      <p class="muted">Abketten geht nur am Reihenanfang, deshalb kommt bei „beidseitig“ erst die eine Seite und in der nächsten Reihe die andere.</p>`,
-    actions: fromPlan
-      ? [{ label: 'Schließen', value: null }, { label: 'Zum Zähler', kind: 'primary', value: 'knit' }]
-      : [{ label: 'Schließen', kind: 'primary', value: null }],
-    onMount: (el) => {
+      <p class="muted">Abketten geht nur am Reihenanfang, deshalb kommt bei „beidseitig abketten“ erst die eine Seite und in der nächsten Reihe die andere. Beim beidseitigen Ab- oder Zunehmen sind beide Ränder in derselben Reihe.</p>`,
+    actions: checking
+      ? [{ label: 'Stimmt nicht', kind: 'danger-text left', value: 'off' }, { label: 'Später', value: null }, { label: st0.chainOk === false ? 'Stimmt trotzdem' : 'Stimmt ✓', kind: 'primary', value: 'ok' }]
+      : fromPlan
+        ? [{ label: 'Schließen', value: null }, { label: 'Zum Zähler', kind: 'primary', value: 'knit' }]
+        : [{ label: 'Schließen', kind: 'primary', value: null }],
+    onMount: (el, close) => {
+      el.addEventListener('click', (e) => { if (e.target.closest('[data-pdf]')) close('pdf'); });
       el.querySelector('#shape-list').addEventListener('click', async (e) => {
         const b = e.target.closest('[data-ev]');
-        if (!b) return;
+        if (!b || checking) return;
         const i = +b.dataset.ev;
-        if (b.classList.contains('done')) await shapeUnmark(p, part, st0.step.id, i);
+        if (b.classList.contains('done')) await shapeUnmark(p, part, step.id, i);
         else { const msg = await shapeMark(p, part, i); if (msg) toast(msg); }
         el.querySelector('#shape-list').innerHTML = listHtml();
         onChange();
       });
     },
-  }).then((r) => { if (r === 'knit') { S.scrollTo = '.shape-card'; go(`#/projekt/${p.id}`); } });
+  }).then(async (r) => {
+    if (r === 'ok') {
+      step.shapeOk = st0.key;
+      await save(p);
+      toast('Geprüft ✓ Jetzt kannst du abhaken.');
+      onChange();
+      if (fromPlan) { S.scrollTo = '.shape-card'; go(`#/projekt/${p.id}`); }
+    } else if (r === 'off') {
+      step.shapeOff = true;
+      await save(p);
+      toast('Ablauf ausgeschaltet. Bitte nach Anleitung stricken.');
+      onChange();
+    } else if (r === 'pdf' && ins) {
+      p.view = p.view || { sel: {} };
+      p.view.sel = p.view.sel || {};
+      p.view.tab = 'pdf';
+      p.view.sel.pdf = ins.id;
+      if (src.page) ins.page = src.page;
+      await save(p);
+      go(`#/projekt/${p.id}`);
+    } else if (r === 'knit') { S.scrollTo = '.shape-card'; go(`#/projekt/${p.id}`); }
+  });
 }
 
 // Soll-Maschenzahl laut Fahrplan: vor und nach dem aktuellen Schritt
@@ -1630,6 +1706,7 @@ function sectionMatchesPart(sec, partName) {
 function importDialog(p, part) {
   const srcs = importSources(p);
   let items = [];
+  let curSrc = null;
   let sizes = null;
   let size = -1;
   let perSection = false;
@@ -1666,7 +1743,7 @@ function importDialog(p, part) {
             const st = stepForSize(it, size, sizes && sizes.length);
             dests.forEach((dest) => {
               if (dest.steps.some((x) => x.title === st.title && x.desc === st.desc)) return; // schon vorhanden
-              dest.steps.push({ id: uid(), title: st.title, desc: st.desc, done: false, reminder: null });
+              dest.steps.push({ id: uid(), title: st.title, desc: st.desc, done: false, reminder: null, src: { ins: curSrc ? curSrc.id : null, page: it.page || null, raw: it.raw || null } });
               added += 1;
             });
           }
@@ -1724,6 +1801,7 @@ function importDialog(p, part) {
         updateCount();
       };
       const load = async (src) => {
+        curSrc = src;
         list.innerHTML = '<div class="loading">Anleitung wird gelesen …</div>';
         okBtn.disabled = true;
         let lines;

@@ -618,3 +618,11 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .log-hint.warn { background: #FFF1D6; color: #7A4B00; }
 .shape-card.unsure { border-color: #E8B04A; }
 .warn-chip { background: #FFF1D6; color: #7A4B00; }
+
+/* Vergleich Anleitung ↔ App */
+.cmp { padding: 12px 14px; margin-bottom: 10px; border-radius: var(--radius-s); background: #fff; border: 1.5px solid var(--line); }
+.cmp.app { border-color: var(--accent); background: var(--accent-light); }
+.cmp-label { font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 4px; }
+.cmp-text { line-height: 1.5; }
+.cmp-nums { margin-top: 8px; font-size: 17px; }
+.shape-row[disabled] { cursor: default; opacity: 1; }

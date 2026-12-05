@@ -118,13 +118,14 @@ function renderList() {
   const list = S.projects.filter((p) => p.status === S.filter).sort((a, b) => b.updatedAt - a.updatedAt);
   const days = S.lastBackup ? Math.floor((Date.now() - S.lastBackup) / 864e5) : null;
   const hint = S.projects.length && (days === null || days >= 14)
-    ? `<div class="hint-bar">${icon('shield')}<span>${days === null ? 'Du hast noch keine Sicherung erstellt.' : `Deine letzte Sicherung ist ${days} Tage her.`} Eine Sicherung schützt deine Projekte, falls mit dem iPad etwas passiert.</span><button class="btn small" data-act="backup">Jetzt sichern</button></div>`
+    ? `<div class="hint-bar">${icon('shield')}<span>${days === null ? 'Du hast noch keine Sicherung erstellt.' : `Deine letzte Sicherung ist ${days} Tage her.`} Eine Sicherung schützt deine Projekte, falls mit deinem Gerät etwas passiert.</span><button class="btn small" data-act="backup">Jetzt sichern</button></div>`
     : '';
 
   app.innerHTML = `
   <div class="screen">
-    <header class="topbar">
+    <header class="topbar list-top">
       <div class="topbar-title"><h1>Meine Projekte</h1><div class="sub">${backupLine()}</div></div>
+      <button class="btn" data-act="share">${icon('share')}<span>Weitergeben</span></button>
       <button class="btn" data-act="backup">${icon('shield')}<span>Sicherung</span></button>
       <button class="btn primary" data-act="new">${icon('plus')}<span>Neues Projekt</span></button>
     </header>
@@ -150,6 +151,7 @@ function renderList() {
     if (act) {
       if (act.dataset.act === 'new') { S.returnTo = '#/'; return go('#/neu'); }
       if (act.dataset.act === 'backup') return backupDialog();
+      if (act.dataset.act === 'share') return shareDialog();
     }
     const ed = t.closest('[data-edit]');
     if (ed) { S.returnTo = '#/'; return go(`#/projekt/${ed.dataset.edit}/bearbeiten`); }
@@ -224,6 +226,59 @@ async function deleteProject(p) {
 }
 
 // ---------- Sicherung ----------
+// ---------- App weitergeben (Adresse + QR-Code) ----------
+function qrSvg(text) {
+  // qrcode-generator (vendor/qrcode/qrcode.js, MIT) liegt als globale Funktion vor
+  const qr = window.qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  const q = 4; // Ruhezone
+  let d = '';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) d += `M${x + q} ${y + q}h1v1h-1z`;
+  return `<svg viewBox="0 0 ${n + 2 * q} ${n + 2 * q}" shape-rendering="crispEdges" role="img" aria-label="QR-Code mit der Adresse der App"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#2A1F22"/></svg>`;
+}
+
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* Ersatzweg unten */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = t; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length);
+    const ok = document.execCommand('copy'); ta.remove(); return ok;
+  } catch (e) { return false; }
+}
+
+function shareDialog() {
+  const url = new URL('./', location.href.split('#')[0]).href;
+  const canShare = !!navigator.share;
+  modal({
+    title: 'App weitergeben',
+    body: `
+      <p>Zeig diesen Code deiner Schülerin. Sie öffnet die Kamera ihres Handys, richtet sie auf den Code und tippt auf den Link, der erscheint.</p>
+      <div class="qr-box">${window.qrcode ? qrSvg(url) : '<p class="muted">Der QR-Code konnte nicht erzeugt werden.</p>'}</div>
+      <div class="share-url">${esc(url)}</div>
+      <div class="stack">
+        <button class="btn big" data-s="copy">${icon('copy')}<span>Adresse kopieren</span></button>
+        ${canShare ? `<button class="btn big" data-s="send">${icon('share')}<span>Adresse senden …</span></button>` : ''}
+      </div>
+      <details class="share-help"><summary>So kommt die App auf den Startbildschirm</summary>
+        <p><strong>iPhone / iPad:</strong> Adresse in <strong>Safari</strong> öffnen → <strong>Teilen</strong> (Quadrat mit Pfeil) → <strong>Zum Home-Bildschirm</strong> → Hinzufügen.</p>
+        <p><strong>Android:</strong> Adresse in <strong>Chrome</strong> öffnen, kurz warten → oben rechts <strong>⋮</strong> → <strong>App installieren</strong> (oder „Zum Startbildschirm hinzufügen“).</p>
+      </details>
+      <p class="muted">Deine Projekte werden nicht mitgegeben. Jede hat ihre eigenen Projekte auf ihrem eigenen Gerät.</p>`,
+    actions: [{ label: 'Fertig', kind: 'primary', value: null }],
+    onMount: (el) => el.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-s]');
+      if (!b) return;
+      if (b.dataset.s === 'copy') toast((await copyText(url)) ? 'Adresse kopiert' : 'Kopieren hat nicht geklappt. Bitte die Adresse antippen und markieren.');
+      if (b.dataset.s === 'send') {
+        try { await navigator.share({ title: 'Stricken', text: 'Meine Strick-App:', url }); } catch (err) { /* abgebrochen */ }
+      }
+    }),
+  });
+}
+
 async function backupDialog() {
   let usage = '';
   try {
@@ -310,7 +365,7 @@ async function loadBackupFlow(file) {
   try { parsed = await readBackup(file); } catch (e) { toast(e.message || 'Die Datei konnte nicht gelesen werden.'); return; }
   const h = parsed.header;
   const ok = await confirmBox('Sicherung laden?',
-    `Die Sicherung vom <strong>${fmtDate(Date.parse(h.created))}</strong> enthält ${h.projects.length} Projekte. Alle Projekte, die jetzt auf diesem iPad sind, werden dadurch <strong>ersetzt</strong>.`,
+    `Die Sicherung vom <strong>${fmtDate(Date.parse(h.created))}</strong> enthält ${h.projects.length} Projekte. Alle Projekte, die jetzt auf diesem Gerät sind, werden dadurch <strong>ersetzt</strong>.`,
     'Sicherung laden', true);
   if (!ok) return;
   toast('Sicherung wird geladen …');

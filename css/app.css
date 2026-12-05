@@ -641,3 +641,19 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .shape-row.with-sides .side-row { margin-top: 10px; }
 .shape-row.with-sides .side-btn { min-height: 60px; font-size: 20px; }
 .side-note { margin-top: 8px; padding: 6px 10px; border-radius: 10px; background: #E3F0E5; color: #2F6B3A; font-weight: 700; font-size: 15px; }
+
+/* App weitergeben */
+.qr-box { width: min(100%, 300px); margin: 6px auto 12px; padding: 10px; background: #fff; border-radius: var(--radius-s); border: 1.5px solid var(--line); }
+.qr-box svg { display: block; width: 100%; height: auto; }
+.share-url { text-align: center; font-weight: 800; font-size: 17px; word-break: break-all; margin-bottom: 14px; -webkit-user-select: all; user-select: all; }
+.share-help { margin: 14px 0 10px; padding: 10px 14px; background: #fff; border: 1.5px solid var(--line); border-radius: var(--radius-s); }
+.share-help summary { font-weight: 800; cursor: pointer; min-height: 32px; }
+.share-help p { margin: 8px 0 0; }
+
+/* Startseite auf dem Handy: Titel oben, Knöpfe darunter */
+@media (max-width: 640px) {
+  .list-top { flex-wrap: wrap; }
+  .list-top .topbar-title { flex-basis: 100%; }
+  .list-top .btn { flex: 1 1 40%; padding: 0 10px; }
+  .list-top .btn.primary { flex-basis: 100%; }
+}

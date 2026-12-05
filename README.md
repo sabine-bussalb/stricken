@@ -1,5 +1,7 @@
 # Stricken
 
+**Adresse der App:** https://sabine-bussalb.github.io/stricken/
+
 Eine Strick-App für das iPad: Projekte, Anleitungen (PDF, Fotos, Text), Reihenzähler, Fahrplan mit Erinnerungen.
 Läuft im Safari und als App auf dem Home-Bildschirm, auch offline. **Alle Daten bleiben auf dem iPad.**
 

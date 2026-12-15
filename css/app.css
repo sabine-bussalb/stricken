@@ -691,3 +691,5 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
   .tally-sum strong { font-size: 80px; }
   .tally-plus { min-height: 130px; font-size: 48px; }
 }
+
+.plan-tally { margin: 0 0 18px; }

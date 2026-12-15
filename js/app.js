@@ -1057,6 +1057,7 @@ function renderPlan(p) {
     left.innerHTML = `
       <div class="chips part-chips">${p.parts.map((x) => `<button class="chip ${x.id === part.id ? 'on' : ''}" data-part="${x.id}">${esc(x.name)}</button>`).join('')}
         <button class="chip" data-a="part-new">${icon('plus')} Teil</button></div>
+      ${(() => { const n = tallyTotal(tallyOf(part)); return `<button class="btn big tally-btn plan-tally" data-a="tally">${icon('tally')}<span>Maschen zählen${n ? ` · ${n} M` : ''}</span></button>`; })()}
       <div class="plan-head">
         <h2>Fahrplan · ${esc(part.name)}</h2>
         <span class="pill">${done}/${steps.length}</span>
@@ -1191,6 +1192,7 @@ function renderPlan(p) {
       case 'sort': sorting = !sorting; renderLeft(); break;
       case 'log-add': if (await addLogEntry(p, part)) renderLeft(); break;
       case 'stitches': if (await stitchDialog(p, part)) renderLeft(); break;
+      case 'tally': await tallyDialog(p, part); renderLeft(); break;
       case 'step-add': {
         const s = { id: uid(), title: '', desc: '', done: false, reminder: null };
         const r = await stepDialog(p, part, s, true);

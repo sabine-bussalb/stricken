@@ -205,7 +205,7 @@ async function duplicateProject(p) {
   c.parts = c.parts.map((x) => {
     const nid = uid();
     partMap[x.id] = nid;
-    return { ...x, id: nid, rows: 0, cm: 0, log: [], repeat: { ...x.repeat, current: 0 }, steps: x.steps.map((s) => ({ ...s, id: uid(), done: false })) };
+    return { ...x, id: nid, rows: 0, cm: 0, log: [], stitchCheck: null, repeat: { ...x.repeat, current: 0 }, steps: x.steps.map((s) => ({ ...s, id: uid(), done: false })) };
   });
   c.currentPartId = c.parts[0] ? c.parts[0].id : null;
   await save(c);
@@ -788,6 +788,12 @@ function renderKnit(p) {
   const reachedKey = (r) => (r && r.reached ? `${r.step.id}:${r.occurrence || 0}` : null);
   let lastKey = reachedKey(nextReminder(p, part));
 
+  const tallyBtn = () => {
+    const t = tallyOf(part);
+    const n = tallyTotal(t);
+    return `<button class="btn big tally-btn" data-c="tally">${icon('tally')}<span>Maschen zählen${n ? ` · ${n} M` : ''}</span></button>`;
+  };
+
   const renderCounter = () => {
     part = currentPart(p);
     app.querySelector('#tb-part').textContent = part.name;
@@ -817,7 +823,8 @@ function renderKnit(p) {
           <button class="btn" data-c="minus">${icon('minus')}<span>1 ${part.rounds ? 'Runde' : 'Reihe'}</span></button>
           <button class="btn" data-c="reset">${icon('reset')}<span>Auf 0 setzen</span></button>
         </div>
-        <button class="btn big log-btn" data-c="log-add">${icon('clip')}<span>Notieren</span></button>`;
+        <button class="btn big log-btn" data-c="log-add">${icon('clip')}<span>Notieren</span></button>
+        ${tallyBtn()}`;
     } else {
       const r2 = rowsFromCm(p, part.cm || 0);
       counter = `
@@ -831,7 +838,8 @@ function renderKnit(p) {
           <button class="btn primary big" data-c="cm-plus">${icon('plus')}<span>0,5 cm</span></button>
         </div>
         <div class="btn-row"><button class="btn" data-c="reset">${icon('reset')}<span>Auf 0 setzen</span></button></div>
-        <button class="btn big log-btn" data-c="log-add">${icon('clip')}<span>Notieren</span></button>`;
+        <button class="btn big log-btn" data-c="log-add">${icon('clip')}<span>Notieren</span></button>
+        ${tallyBtn()}`;
     }
 
     const log = sortedLog(p, part);
@@ -960,6 +968,7 @@ function renderKnit(p) {
       case 'rep-minus': part.repeat.current = Math.max(0, part.repeat.current - 1); save(p); renderCounter(); break;
       case 'rep-edit': await repeatDialog(p, part); renderCounter(); break;
       case 'log-add': if (await addLogEntry(p, part)) renderCounter(); break;
+      case 'tally': await tallyDialog(p, part, () => {}); renderCounter(); break;
       case 'shape-log': {
         const st = shapingState(p, part);
         const msg = st && st.next >= 0 ? await shapeMark(p, part, st.next) : null;
@@ -1786,6 +1795,134 @@ async function stitchDialog(p, part) {
   part.stitchStart = r === 'clear' ? null : r.v;
   await save(p);
   return true;
+}
+
+// =====================================================================
+// MASCHEN ABZÄHLEN (Strichliste)
+// Eigene Zählung pro Teil in part.stitchCheck = { tens, ones, target }.
+// Ändert nichts am Reihenzähler, Protokoll oder an der Maschenzahl.
+// =====================================================================
+const tallyOf = (part) => {
+  const t = part.stitchCheck || {};
+  return { tens: Math.max(0, t.tens | 0), ones: Math.max(0, t.ones | 0), target: Number.isFinite(t.target) && t.target > 0 ? t.target : null };
+};
+const tallyTotal = (t) => t.tens * 10 + t.ones;
+
+// Strichliste wie auf Papier: je 5 Striche ein Bündel mit Querstrich
+function tallySvg(n) {
+  if (!n) return '<p class="muted tally-empty">Noch keine Striche. Jeder Tipp auf „+10“ ist ein Strich.</p>';
+  const groups = [];
+  for (let g = 0; g < Math.ceil(n / 5); g++) {
+    const k = Math.min(5, n - g * 5);
+    let d = '';
+    for (let i = 0; i < Math.min(k, 4); i++) d += `M${6 + i * 9} 4V40`;
+    if (k === 5) d += 'M1 34L39 10';
+    groups.push(`<svg class="tally-group" viewBox="0 0 40 44" aria-hidden="true"><path d="${d}"/></svg>`);
+  }
+  return `<div class="tally-list" aria-label="${n} Striche">${groups.join('')}</div>`;
+}
+
+// Vorschläge für das Ziel: mitgezählte Maschenzahl, Anschlag/Ergebnis laut Fahrplan
+function tallySuggestions(p, part) {
+  const out = [];
+  const sc = stitchCount(part);
+  if (sc !== null && sc > 0) out.push([sc, 'Maschenzahl']);
+  const steps = part.steps || [];
+  const i = steps.findIndex((x) => !x.done);
+  const upto = i < 0 ? steps.length : i + 1; // aktueller Schritt zählt mit („161 M anschlagen“)
+  const ch = stitchChain(p, steps, upto);
+  if (ch && ch.count > 0 && !out.some(([n]) => n === ch.count)) out.push([ch.count, `laut Fahrplan, Schritt ${ch.nr}`]);
+  return out;
+}
+
+function tallyDialog(p, part, onChange = () => {}) {
+  const store = (t) => { part.stitchCheck = { tens: t.tens, ones: t.ones, target: t.target }; save(p); onChange(); };
+  const sugg = tallySuggestions(p, part);
+  {
+    // Ziel einmal vorschlagen, wenn noch keins gesetzt ist
+    const t = tallyOf(part);
+    if (t.target === null && sugg.length && !part.stitchCheck) store({ ...t, target: sugg[0][0] });
+  }
+  const statusHtml = (t) => {
+    const n = tallyTotal(t);
+    if (t.target === null) return '';
+    const d = t.target - n;
+    if (d === 0) return '<div class="tally-status ok">Stimmt! ✓</div>';
+    if (d < 0) return `<div class="tally-status bad">${-d} M zu viel</div>`;
+    return `<div class="tally-status open">noch ${d} M${n ? `<small>Bist du fertig mit Zählen, sind es ${d} M zu wenig.</small>` : ''}</div>`;
+  };
+  const bodyHtml = () => {
+    const t = tallyOf(part);
+    const n = tallyTotal(t);
+    return `
+      <div class="tally-sum"><strong>${n}</strong><span>M</span>${t.target !== null ? `<em>von ${t.target}</em>` : ''}</div>
+      ${statusHtml(t)}
+      <button type="button" class="btn-huge tally-plus" data-t="+10">${icon('plus')}<span>10</span></button>
+      <div class="tally-small">
+        <button type="button" class="btn big" data-t="-10" ${t.tens ? '' : 'disabled'}>−10</button>
+        <button type="button" class="btn big" data-t="-1" ${t.ones ? '' : 'disabled'}>−1</button>
+        <button type="button" class="btn big primary" data-t="+1">+1</button>
+      </div>
+      <div class="tally-box">
+        <div class="tally-head"><span>Strichliste</span><span>${t.tens} ${t.tens === 1 ? 'Strich' : 'Striche'} = ${t.tens * 10} M${t.ones ? ` · Rest ${t.ones} M` : ''}</span></div>
+        ${tallySvg(t.tens)}
+      </div>
+      <div class="field tally-target"><span>Ziel (optional)</span>
+        <div class="tally-target-row">
+          <input type="text" inputmode="numeric" id="tl-target" value="${t.target ?? ''}" placeholder="z. B. 161" autocomplete="off" aria-label="Ziel in Maschen">
+          <span>M</span>
+          ${t.target !== null ? '<button type="button" class="btn small" data-t="no-target">Ohne Ziel</button>' : ''}
+        </div>
+        ${sugg.length ? `<div class="chips">${sugg.map(([v, l]) => `<button type="button" class="chip ${t.target === v ? 'on' : ''}" data-target="${v}">${v} M · ${esc(l)}</button>`).join('')}</div>` : ''}
+      </div>
+      <button type="button" class="btn danger-text tally-reset" data-t="reset" ${n ? '' : 'disabled'}>${icon('reset')}<span>Neu zählen</span></button>`;
+  };
+  return modal({
+    title: `Maschen zählen · ${esc(part.name)}`,
+    wide: true,
+    body: '<div id="tally"></div>',
+    actions: [{ label: 'Fertig', kind: 'primary', value: null }],
+    onMount: (el) => {
+      const box = el.querySelector('#tally');
+      const render = () => {
+        // Eingabe im Zielfeld nicht unterbrechen
+        const focused = document.activeElement && document.activeElement.id === 'tl-target';
+        box.innerHTML = bodyHtml();
+        if (focused) { const i = box.querySelector('#tl-target'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+      };
+      const buzz = () => { try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) { /* egal */ } };
+      box.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-t], [data-target]');
+        if (!b || b.disabled) return;
+        const t = tallyOf(part);
+        if (b.dataset.target) { t.target = +b.dataset.target; store(t); return render(); }
+        switch (b.dataset.t) {
+          case '+10': t.tens += 1; buzz(); break;
+          case '-10': if (t.tens) t.tens -= 1; break;
+          case '+1': t.ones += 1; buzz(); break;
+          case '-1': if (t.ones) t.ones -= 1; break;
+          case 'no-target': t.target = null; break;
+          case 'reset':
+            if (!(await confirmBox('Neu zählen?', `Die Zählung (${tallyTotal(t)} M) wird auf 0 gesetzt. Reihenzähler, Protokoll und Maschenzahl bleiben unverändert.`, 'Neu zählen', true))) return;
+            t.tens = 0; t.ones = 0;
+            break;
+          default: return;
+        }
+        store(t);
+        render();
+      });
+      box.addEventListener('change', (e) => {
+        if (e.target.id !== 'tl-target') return;
+        const t = tallyOf(part);
+        const v = Math.round(num(e.target.value));
+        t.target = v > 0 ? v : null;
+        store(t);
+        render();
+      });
+      box.addEventListener('keydown', (e) => { if (e.target.id === 'tl-target' && e.key === 'Enter') e.target.blur(); });
+      render();
+    },
+  });
 }
 
 // =====================================================================

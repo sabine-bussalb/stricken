@@ -698,3 +698,7 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .step-done-btn { margin-top: 12px; min-height: 52px; border: 2px solid var(--accent); color: var(--accent); font-size: 17px; }
 .step-done-btn .ic { stroke-width: 3; }
 .step-done-btn:active { background: var(--accent-light); }
+
+.stitch-chip { background: var(--accent-light); color: var(--accent-dark); font-variant-numeric: tabular-nums; }
+.stitch-chip .ic { color: var(--accent); }
+.step-main .rem-chip + .rem-chip { margin-left: 6px; }

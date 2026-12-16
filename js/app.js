@@ -1072,6 +1072,7 @@ function renderPlan(p) {
             <h3>${esc(s.title)}</h3>
             ${s.desc ? `<p>${esc(s.desc)}</p>` : ''}
             ${s.reminder ? `<span class="rem-chip">${icon('bell')}<span>${reminderLabel(p, s.reminder)}</span></span>` : ''}
+            ${stitchChipHtml(p, part, s)}
             ${cls === 'current' ? shapeChipHtml(p, part) : ''}
             ${cls === 'current' && !sorting ? `<button type="button" class="btn step-done-btn" data-toggle="${s.id}">${icon('check')}<span>Schritt erledigt</span></button>` : ''}
           </div>
@@ -1619,8 +1620,26 @@ function shapeChipHtml(p, part) {
   const total = st.sh.events.length;
   if (st.chainOk === false) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">⚠ <span>Ablauf passt nicht zum Schritt davor – bitte prüfen</span></button>`;
   if (!st.confirmed) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: bitte einmal prüfen</span></button>`;
-  const nums = st.sh.before !== null ? ` · ${st.sh.before} → ${st.sh.after} M` : '';
-  return `<button type="button" class="rem-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: ${st.done}/${total} notiert${nums}</span></button>`;
+  return `<button type="button" class="rem-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: ${st.done}/${total} notiert</span></button>`;
+}
+
+// Maschenzahl vorher → nachher bei jedem Schritt mit Ab- oder Zunahmen (laut Anleitung)
+function stitchChipHtml(p, part, s) {
+  const sh = parseShaping(p, s);
+  if (!sh || !sh.events || !sh.events.length) return '';
+  let { before, after } = sh;
+  let calc = false;
+  if (before === null) {
+    // Kein „= … M“ im Text: von der Maschenzahl nach dem Schritt davor weiterrechnen
+    const ch = stitchChain(p, part.steps, part.steps.indexOf(s));
+    if (!ch) return '';
+    before = ch.count;
+    after = before + sh.events.reduce((a, ev) => a + logDelta(ev), 0);
+    if (after < 0) return '';
+    calc = true;
+  }
+  const end = after === 0 ? 'alle abgekettet' : `${after} M`;
+  return `<span class="rem-chip stitch-chip">${icon('tally')}<span>${before} M → ${end}${calc ? ' (gerechnet)' : ''}</span></span>`;
 }
 
 // Ein Ereignis des Ablaufs abhaken: wird sofort ins Protokoll eingetragen (ohne Fenster)

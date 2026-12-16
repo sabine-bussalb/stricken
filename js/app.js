@@ -1078,7 +1078,7 @@ function renderPlan(p) {
         const cls = s.done ? 'done' : i === curIdx ? 'current' : 'open';
         return `<li class="step ${cls}">
           <button class="step-check" data-toggle="${s.id}" aria-label="${s.done ? 'Als offen markieren' : 'Als erledigt markieren'}">${s.done ? icon('check') : `<span>${i + 1}</span>`}</button>
-          <div class="step-main" data-sedit="${s.id}">
+          <div class="step-main" data-sview="${s.id}">
             ${cls === 'current' ? '<span class="here">Hier bist du</span>' : ''}
             <h3>${esc(s.title)}</h3>
             ${s.desc ? `<p>${esc(s.desc)}</p>` : ''}
@@ -1181,14 +1181,37 @@ function renderPlan(p) {
       return renderLeft();
     }
     if (t.closest('[data-shape]')) { shapeAllDialog(p, part, true, renderLeft); return; }
-    const se = t.closest('[data-sedit]');
-    if (se && !sorting) {
-      const s = part.steps.find((x) => x.id === se.dataset.sedit);
+    const editStep = async (s) => {
       const r = await stepDialog(p, part, s);
       if (r === 'delete') part.steps = part.steps.filter((x) => x !== s);
       if (r) { save(p); renderLeft(); }
+    };
+    const sv = t.closest('[data-sview]');
+    if (sv && !sorting) {
+      const s = part.steps.find((x) => x.id === sv.dataset.sview);
+      const r = await stepViewDialog(p, part, s);
+      if (r === 'edit') return editStep(s);
+      if (r === 'toggle') {
+        s.done = !s.done; save(p);
+        if (s.done) {
+          const nx = part.steps.findIndex((x) => !x.done);
+          toast(nx >= 0 ? `Schritt ${part.steps.indexOf(s) + 1} erledigt ✓ · weiter mit Schritt ${nx + 1}` : 'Alle Schritte erledigt ✓');
+        }
+        return renderLeft();
+      }
+      if (r === 'ablauf') return shapeAllDialog(p, part, true, renderLeft);
+      if (r === 'pdf') {
+        const ins = p.instructions.find((x) => x.id === s.src.ins);
+        p.view = p.view || { sel: {} }; p.view.sel = p.view.sel || {};
+        p.view.tab = 'pdf'; p.view.sel.pdf = ins.id;
+        if (s.src.page) ins.page = s.src.page;
+        await save(p);
+        return go(`#/projekt/${p.id}`);
+      }
       return;
     }
+    const se = t.closest('[data-sedit]');
+    if (se && !sorting) return editStep(part.steps.find((x) => x.id === se.dataset.sedit));
     const io = t.closest('[data-iopen]');
     if (io) {
       const ins = p.instructions.find((x) => x.id === io.dataset.iopen);
@@ -2175,6 +2198,48 @@ function importDialog(p, part) {
   });
 }
 
+// Schritt zum Lesen anzeigen: ganzer Text groß, dazu Höhe, Maschenzahl und passende Knöpfe.
+// Gibt 'edit', 'toggle', 'pdf', 'ablauf' oder null zurück.
+function stepViewDialog(p, part, s) {
+  const nr = part.steps.indexOf(s) + 1;
+  const text = stepText(s).trim();
+  const allSteps = p.parts.flatMap((x) => x.steps || []);
+  const h = stepHeight(p, s, allSteps);
+  const sh = parseShaping(p, s);
+  const info = [];
+  if (h && h.total !== null) info.push(`${icon('ruler')}<span>Beginnt <strong>bei ${fmt(h.total)} cm ab Anschlag</strong>${h.from === 'muster' ? ` (${fmt(h.cm)} cm ${esc(h.muster)} + ${fmt(h.rib)} cm Bündchen)` : ''}</span>`);
+  else if (h && h.from === 'muster') info.push(`${icon('ruler')}<span>Beginnt bei ${fmt(h.cm)} cm ${esc(h.muster)} <strong>plus Höhe des Bündchens</strong></span>`);
+  if (sh && sh.events && sh.before !== null) info.push(`${icon('tally')}<span>Maschen: <strong>${sh.before} M → ${sh.after === 0 ? 'alle abgekettet' : `${sh.after} M`}</strong></span>`);
+  else if (sh && sh.unsure) info.push(`<span class="sv-warn">⚠</span><span>${esc(sh.unsure)}</span>`);
+  if (s.reminder) info.push(`${icon('bell')}<span>Erinnerung ${reminderLabel(p, s.reminder)}</span>`);
+  const src = s.src || null;
+  const ins = src && src.ins ? p.instructions.find((x) => x.id === src.ins) : null;
+  const orig = src && src.raw && src.raw.trim() !== text ? src.raw.trim() : null;
+  const current = !s.done && part.steps.find((x) => !x.done) === s;
+  const hasAblauf = current && sh && sh.events && sh.events.length && !s.shapeOff;
+  return modal({
+    title: `Schritt ${nr}${s.done ? ' · erledigt ✓' : current ? ' · hier bist du' : ''}`,
+    wide: true,
+    body: `
+      <div class="sv-text">${esc(text)}</div>
+      ${info.length ? `<ul class="sv-info">${info.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}
+      ${orig ? `<details class="share-help"><summary>Originaltext aus der Anleitung (alle Größen)</summary><p>${esc(orig)}</p></details>` : ''}
+      ${ins || hasAblauf ? `<div class="stack sv-btns">
+        ${hasAblauf ? `<button type="button" class="btn big" data-v="ablauf">${icon('list')}<span>Ablauf Reihe für Reihe</span></button>` : ''}
+        ${ins ? `<button type="button" class="btn big" data-v="pdf">${icon('pdf')}<span>In der PDF zeigen${src.page ? ` (Seite ${src.page})` : ''}</span></button>` : ''}
+      </div>` : ''}`,
+    actions: [
+      { label: 'Bearbeiten', kind: 'left', value: 'edit' },
+      { label: 'Schließen', value: null },
+      { label: s.done ? 'Wieder öffnen' : 'Schritt erledigt ✓', kind: 'primary', value: 'toggle' },
+    ],
+    onMount: (el, close) => el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-v]');
+      if (b) close(b.dataset.v);
+    }),
+  });
+}
+
 // Schritt anlegen/bearbeiten. Gibt true, 'delete' oder null zurück.
 function stepDialog(p, part, s, isNew = false) {
   const r = s.reminder || {};
@@ -2186,7 +2251,7 @@ function stepDialog(p, part, s, isNew = false) {
     wide: true,
     body: `
       <label class="field"><span>Titel *</span><input type="text" id="sd-title" value="${esc(s.title)}" placeholder="z. B. Abnahmen Armausschnitt"></label>
-      <label class="field"><span>Beschreibung</span><textarea id="sd-desc" rows="3" placeholder="Was genau ist zu tun?">${esc(s.desc)}</textarea></label>
+      <label class="field"><span>Beschreibung</span><textarea id="sd-desc" rows="${Math.max(3, Math.min(12, Math.ceil((s.desc || '').length / 38) + 1))}" placeholder="Was genau ist zu tun?">${esc(s.desc)}</textarea></label>
       <div class="field"><span>Erinnerung</span>
         <div class="segmented" id="sd-type">
           ${[['none', 'Keine'], ['cm', 'Bei cm'], ['row', 'Bei Reihe'], ['repeat', 'Wiederkehrend']].map(([k, l]) => `<button type="button" data-t="${k}" class="${type === k ? 'on' : ''}">${l}</button>`).join('')}

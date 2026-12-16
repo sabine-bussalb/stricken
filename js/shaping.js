@@ -217,3 +217,33 @@ export function stitchChain(p, steps, i) {
   }
   return cur;
 }
+
+// ---------- Höhe, bei der ein Schritt beginnt ----------
+// „nach 60 (61 - 63) cm ab Anschlag“ → 61 cm ab Anschlag
+// „in 58 (59 - 61) cm Strukturmuster“ → 59 cm Muster + Bündchenhöhe (aus „Nach 7 cm Bundmuster“) = 66 cm ab Anschlag
+// „Nach 7 cm Bundmuster“ → 7 cm ab Anschlag (das Bündchen beginnt am Anschlag)
+const cmNum = (s) => parseFloat(String(s).replace(',', '.'));
+export function ribHeight(p, steps) {
+  for (const st of steps) {
+    const t = sizedText(p, stepText(st));
+    const m = t && t.match(/\bnach\s+(\d+(?:,\d+)?)\s*cm\s+(?:bund|bündchen|rippen)/i);
+    if (m) return cmNum(m[1]);
+  }
+  return null;
+}
+export function stepHeight(p, st, allSteps) {
+  const t = sizedText(p, stepText(st));
+  if (!t) return null;
+  const m = t.match(/\b(?:nach|in|bei|ab)\s+(?:einer\s+(?:gesamt)?höhe\s+von\s+)?(\d+(?:,\d+)?)\s*cm\b(?:\s+(ab\s+(?:anschlag|anschlagkante|beginn)|gesamt\w*|bund\w*|bündchen\w*|rippen\w*|[a-zäöüß]*muster))?/i);
+  if (!m) return null;
+  const cm = cmNum(m[1]);
+  const what = (m[2] || '').toLowerCase();
+  if (/^(ab|gesamt|bund|bündchen|rippen)/.test(what)) return { total: cm, cm, from: 'anschlag', label: m[0] };
+  if (what) {
+    // Höhe im Muster: Bündchen darunter kommt dazu
+    const rib = ribHeight(p, allSteps);
+    const name = m[2].replace(/^\w/, (c) => c.toUpperCase());
+    return { total: rib !== null ? cm + rib : null, cm, rib, from: 'muster', muster: name, label: m[0] };
+  }
+  return { total: null, cm, from: 'unklar', label: m[0] };
+}

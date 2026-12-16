@@ -4,7 +4,7 @@ import { keepAwake } from './wakelock.js';
 import { Viewer, forgetPdf, getDoc } from './viewer.js';
 import { pdfLines, textLines, suggestSteps, stepFromText, detectSizes, stepForSize } from './extract.js';
 import { buildBackup, readBackup, restoreBackup } from './backup.js';
-import { parseShaping, stepText, logDelta, stitchChain } from './shaping.js';
+import { parseShaping, stepText, logDelta, stitchChain, stepHeight } from './shaping.js';
 import {
   uid, esc, num, fmt, fmtDate, clamp, cmFromRows, rowsFromCm, rowsPerCm, reminderLabel, nextReminder,
   stepProgress, storeFile, fileUrl, deleteFile, pickFiles, shrinkImage, modal, confirmBox, promptBox,
@@ -1054,6 +1054,17 @@ function renderPlan(p) {
     const steps = part.steps;
     const done = steps.filter((s) => s.done).length;
     const curIdx = steps.findIndex((s) => !s.done);
+    // Höhe jedes Schritts ab Anschlag; Warnung, wenn ein späterer offener Schritt tiefer beginnt
+    const allSteps = p.parts.flatMap((x) => x.steps || []);
+    const heights = steps.map((s) => stepHeight(p, s, allSteps));
+    const orderWarn = {};
+    let hi = null;
+    steps.forEach((s, i) => {
+      const h = heights[i];
+      if (s.done || !h || h.total === null) return;
+      if (hi && h.total < hi.total) orderWarn[i] = hi;
+      if (!hi || h.total > hi.total) hi = { total: h.total, nr: i + 1 };
+    });
     left.innerHTML = `
       <div class="chips part-chips">${p.parts.map((x) => `<button class="chip ${x.id === part.id ? 'on' : ''}" data-part="${x.id}">${esc(x.name)}</button>`).join('')}
         <button class="chip" data-a="part-new">${icon('plus')} Teil</button></div>
@@ -1073,6 +1084,7 @@ function renderPlan(p) {
             ${s.desc ? `<p>${esc(s.desc)}</p>` : ''}
             ${s.reminder ? `<span class="rem-chip">${icon('bell')}<span>${reminderLabel(p, s.reminder)}</span></span>` : ''}
             ${stitchChipHtml(p, part, s)}
+            ${heightChipHtml(heights[i], s, orderWarn[i])}
             ${cls === 'current' ? shapeChipHtml(p, part) : ''}
             ${cls === 'current' && !sorting ? `<button type="button" class="btn step-done-btn" data-toggle="${s.id}">${icon('check')}<span>Schritt erledigt</span></button>` : ''}
           </div>
@@ -1159,6 +1171,14 @@ function renderPlan(p) {
       const j = i + Number(sm.dataset.dir);
       if (j >= 0 && j < part.steps.length) { [part.steps[i], part.steps[j]] = [part.steps[j], part.steps[i]]; save(p); renderLeft(); }
       return;
+    }
+    const rmd = t.closest('[data-remind]');
+    if (rmd) {
+      const s = part.steps.find((x) => x.id === rmd.dataset.remind);
+      s.reminder = { type: 'cm', value: +rmd.dataset.cm };
+      save(p);
+      toast(`Erinnerung bei ${fmt(+rmd.dataset.cm)} cm ab Anschlag angelegt`);
+      return renderLeft();
     }
     if (t.closest('[data-shape]')) { shapeAllDialog(p, part, true, renderLeft); return; }
     const se = t.closest('[data-sedit]');
@@ -1621,6 +1641,22 @@ function shapeChipHtml(p, part) {
   if (st.chainOk === false) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">⚠ <span>Ablauf passt nicht zum Schritt davor – bitte prüfen</span></button>`;
   if (!st.confirmed) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: bitte einmal prüfen</span></button>`;
   return `<button type="button" class="rem-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: ${st.done}/${total} notiert</span></button>`;
+}
+
+// Höhe, bei der ein Schritt beginnt – immer ab Anschlag, damit man Höhen vergleichen kann
+function heightChipHtml(h, s, warn) {
+  if (!h) return '';
+  let txt;
+  if (h.total !== null) {
+    txt = `bei ${fmt(h.total)} cm ab Anschlag`;
+    if (h.from === 'muster') txt += ` <small>(${fmt(h.cm)} cm ${esc(h.muster)} + ${fmt(h.rib)} cm Bündchen)</small>`;
+  } else if (h.from === 'muster') {
+    txt = `bei ${fmt(h.cm)} cm ${esc(h.muster)} <small>– plus Höhe des Bündchens!</small>`;
+  } else return '';
+  const remBtn = !s.done && h.total !== null && !s.reminder
+    ? `<button type="button" class="height-remind" data-remind="${s.id}" data-cm="${h.total}">${icon('bell')}<span>Erinnern</span></button>` : '';
+  const w = warn ? `<span class="rem-chip warn-chip">⚠ <span>Beginnt tiefer (${fmt(h.total)} cm) als Schritt ${warn.nr} (${fmt(warn.total)} cm) davor – Reihenfolge prüfen!</span></span>` : '';
+  return `<span class="rem-chip height-chip">${icon('ruler')}<span>${txt}</span>${remBtn}</span>${w}`;
 }
 
 // Maschenzahl vorher → nachher bei jedem Schritt mit Ab- oder Zunahmen (laut Anleitung)

@@ -702,3 +702,11 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .stitch-chip { background: var(--accent-light); color: var(--accent-dark); font-variant-numeric: tabular-nums; }
 .stitch-chip .ic { color: var(--accent); }
 .step-main .rem-chip + .rem-chip { margin-left: 6px; }
+
+/* Höhe ab Anschlag im Fahrplan */
+.height-chip { flex-wrap: wrap; row-gap: 4px; }
+.height-chip small { font-weight: 600; color: var(--muted); }
+.height-chip .ic { color: var(--accent); }
+.height-remind { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; min-height: 32px; padding: 0 10px; border: 1.5px solid var(--accent); border-radius: 999px; background: #fff; color: var(--accent); font-weight: 800; font-size: 13px; cursor: pointer; }
+.height-remind .ic { width: 15px; height: 15px; }
+.step-main .rem-chip { margin-right: 6px; }

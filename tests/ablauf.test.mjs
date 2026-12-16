@@ -1,7 +1,7 @@
 // Prüft, ob die App Strick-Anweisungen richtig in einen Ablauf umrechnet.
 // Ausführen im Projektordner:  node tests/ablauf.test.mjs
 // Grundsatz: Lieber „unsicher“ als falsch rechnen. Neue Formulierungen hier ergänzen.
-import { parseShaping, stitchChain } from '../js/shaping.js';
+import { parseShaping, stitchChain, stepHeight } from '../js/shaping.js';
 import { applySize, detectSizes } from '../js/extract.js';
 
 // [Text, Größe (0 = erste) oder null, erwartet: {before, after, n} | "unsure" | "needSize" | null]
@@ -111,6 +111,23 @@ for (const [t, i, n, exp] of APPLY) { const got = applySize(t, i, n); check(got 
   const v = stitchChain(P, [{ title: '161 M anschlagen' }, { title: 'Wie das Rückenteil str.' }], 2);
   check(v === null, 'Wie das Rückenteil → keine Gegenprobe', null, v);
 }
-const total = CASES.length + SIZES.length + APPLY.length + 5;
+
+// Höhen ab Anschlag (Herrenpullover, 52/54): Bündchen 7 cm, „in … cm Strukturmuster“ zählt ab Bündchen
+{
+  const P = { patternSize: 1 };
+  const all = [
+    { title: '77 (81 - 85) M mit Nd. Nr. 4,5 anschlagen und im Bundmuster str.' },
+    { title: 'Nach 7 cm Bundmuster zu Nd. Nr. 5 wechseln und im Strukturmuster gerade hochstr.' },
+  ];
+  const H = (t) => { const h = stepHeight(P, { title: t }, all); return h && h.total; };
+  check(H(LG.arm) === 42, 'Armausschnitt bei 42 cm ab Anschlag', 42, H(LG.arm));
+  check(H(LG.schulter) === 66, 'Schulterschräge bei 66 cm ab Anschlag', 66, H(LG.schulter));
+  check(H(LG.hals) === 61, 'Halsausschnitt bei 61 cm ab Anschlag', 61, H(LG.hals));
+  check(H(LG.kugel) === 45, 'Armkugel bei 45 cm ab Anschlag', 45, H(LG.kugel));
+  check(H(LG.hals) < H(LG.schulter), 'Hals kommt vor der Schulter', 'Hals < Schulter', [H(LG.hals), H(LG.schulter)]);
+  const noRib = stepHeight(P, { title: LG.schulter }, []);
+  check(noRib.total === null && noRib.cm === 59, 'Ohne Bündchen-Angabe keine geratene Gesamthöhe', '59 / null', noRib);
+}
+const total = CASES.length + SIZES.length + APPLY.length + 11;
 console.log(bad ? `${bad} von ${total} Prüfungen falsch` : `Alle ${total} Prüfungen richtig`);
 process.exit(bad ? 1 : 0);

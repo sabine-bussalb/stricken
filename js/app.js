@@ -1073,6 +1073,7 @@ function renderPlan(p) {
             ${s.desc ? `<p>${esc(s.desc)}</p>` : ''}
             ${s.reminder ? `<span class="rem-chip">${icon('bell')}<span>${reminderLabel(p, s.reminder)}</span></span>` : ''}
             ${cls === 'current' ? shapeChipHtml(p, part) : ''}
+            ${cls === 'current' && !sorting ? `<button type="button" class="btn step-done-btn" data-toggle="${s.id}">${icon('check')}<span>Schritt erledigt</span></button>` : ''}
           </div>
           ${sorting
             ? `<div class="sort-btns"><button class="icon-btn" data-smove="${s.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Nach oben">${icon('up')}</button>
@@ -1144,7 +1145,12 @@ function renderPlan(p) {
     const tg = t.closest('[data-toggle]');
     if (tg) {
       const s = part.steps.find((x) => x.id === tg.dataset.toggle);
-      s.done = !s.done; save(p); return renderLeft();
+      s.done = !s.done; save(p);
+      if (s.done) {
+        const nx = part.steps.findIndex((x) => !x.done);
+        toast(nx >= 0 ? `Schritt ${part.steps.indexOf(s) + 1} erledigt ✓ · weiter mit Schritt ${nx + 1}` : 'Alle Schritte erledigt ✓');
+      }
+      return renderLeft();
     }
     const sm = t.closest('[data-smove]');
     if (sm) {
@@ -1858,6 +1864,7 @@ function tallyDialog(p, part, onChange = () => {}) {
     const n = tallyTotal(t);
     return `
       <div class="tally-sum"><strong>${n}</strong><span>M</span>${t.target !== null ? `<em>von ${t.target}</em>` : ''}</div>
+      <div class="tally-zero"><button type="button" class="btn small" data-t="reset" ${n ? '' : 'disabled'}>${icon('reset')}<span>Auf 0 setzen</span></button></div>
       ${statusHtml(t)}
       <button type="button" class="btn-huge tally-plus" data-t="+10">${icon('plus')}<span>10</span></button>
       <div class="tally-small">
@@ -1876,8 +1883,7 @@ function tallyDialog(p, part, onChange = () => {}) {
           ${t.target !== null ? '<button type="button" class="btn small" data-t="no-target">Ohne Ziel</button>' : ''}
         </div>
         ${sugg.length ? `<div class="chips">${sugg.map(([v, l]) => `<button type="button" class="chip ${t.target === v ? 'on' : ''}" data-target="${v}">${v} M · ${esc(l)}</button>`).join('')}</div>` : ''}
-      </div>
-      <button type="button" class="btn danger-text tally-reset" data-t="reset" ${n ? '' : 'disabled'}>${icon('reset')}<span>Neu zählen</span></button>`;
+      </div>`;
   };
   return modal({
     title: `Maschen zählen · ${esc(part.name)}`,
@@ -1905,7 +1911,7 @@ function tallyDialog(p, part, onChange = () => {}) {
           case '-1': if (t.ones) t.ones -= 1; break;
           case 'no-target': t.target = null; break;
           case 'reset':
-            if (!(await confirmBox('Neu zählen?', `Die Zählung (${tallyTotal(t)} M) wird auf 0 gesetzt. Reihenzähler, Protokoll und Maschenzahl bleiben unverändert.`, 'Neu zählen', true))) return;
+            if (!(await confirmBox('Auf 0 setzen?', `Die Zählung (${tallyTotal(t)} M) wird auf 0 gesetzt. Das Ziel, der Reihenzähler, das Protokoll und die Maschenzahl bleiben unverändert.`, 'Auf 0 setzen', true))) return;
             t.tens = 0; t.ones = 0;
             break;
           default: return;

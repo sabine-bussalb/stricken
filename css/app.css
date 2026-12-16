@@ -693,3 +693,8 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 }
 
 .plan-tally { margin: 0 0 18px; }
+
+.tally-zero { display: flex; justify-content: center; margin: 2px 0 10px; }
+.step-done-btn { margin-top: 12px; min-height: 52px; border: 2px solid var(--accent); color: var(--accent); font-size: 17px; }
+.step-done-btn .ic { stroke-width: 3; }
+.step-done-btn:active { background: var(--accent-light); }

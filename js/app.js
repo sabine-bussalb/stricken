@@ -801,7 +801,7 @@ function renderKnit(p) {
     const cmMode = part.mode === 'cm';
     const rem = nextReminder(p, part);
     const steps = part.steps;
-    const curStep = steps.find((s) => !s.done);
+    const curStep = curStepOf(part);
     const rpc = rowsPerCm(p);
 
     let counter;
@@ -904,7 +904,7 @@ function renderKnit(p) {
 
     const stepCard = curStep ? `
       <div class="card step-now">
-        <div class="here">Hier bist du · ${steps.filter((s) => s.done).length + 1}/${steps.length}</div>
+        <div class="here">Hier bist du · Schritt ${steps.indexOf(curStep) + 1}/${steps.length}${sideLabel(part, curStep)}</div>
         <div class="step-now-row"><strong>${esc(curStep.title)}</strong>
         <button class="btn small" data-c="step-done" data-step="${curStep.id}">${icon('check')}<span>Erledigt</span></button></div>
       </div>` : '';
@@ -976,7 +976,7 @@ function renderKnit(p) {
       case 'measure': if (await measureDialog(p, part)) changed(); break;
       case 'hc-done': {
         const s = part.steps.find((x) => x.id === b.dataset.step);
-        if (s) { s.done = true; await save(p); toast(`„${placeName(s, part.steps.indexOf(s) + 1)}“ erledigt ✓`); lastHeight = heightKey(); renderCounter(); }
+        if (s) { toast(setStepDone(part, s, true)); await save(p); lastHeight = heightKey(); renderCounter(); }
         break;
       }
       case 'shape-log': {
@@ -987,14 +987,13 @@ function renderKnit(p) {
       }
       case 'side': await toggleSide(p, part, b.dataset.side); renderCounter(); break;
       case 'shape-all': shapeAllDialog(p, part, false, renderCounter); break;
-      case 'shape-pass2': { const st = shapingState(p, part); if (st && st.perSide) { st.step.pass = 2; st.step.sides = null; await save(p); toast('Zweite Seite: Ablauf startet neu'); renderCounter(); } break; }
-      case 'shape-on': { const st = (part.steps || []).find((x) => !x.done); if (st) { st.shapeOff = false; save(p); renderCounter(); } break; }
+      case 'shape-on': { const st = curStepOf(part); if (st) { st.shapeOff = false; save(p); renderCounter(); } break; }
       case 'shape-size': p.patternSize = +b.dataset.size; save(p); toast(`${p.patternSize + 1}. Größe gewählt. Gilt für alle Schritte dieses Projekts.`); renderCounter(); break;
       case 'log-all': go(`#/projekt/${p.id}/fahrplan`); break;
       case 'stitches': if (await stitchDialog(p, part)) renderCounter(); break;
       case 'step-done': {
         const s = part.steps.find((x) => x.id === b.dataset.step);
-        if (s) { s.done = true; save(p); lastKey = reachedKey(nextReminder(p, part)); toast(`„${s.title}“ erledigt`); renderCounter(); }
+        if (s) { toast(setStepDone(part, s, true)); save(p); lastKey = reachedKey(nextReminder(p, part)); lastHeight = heightKey(); renderCounter(); }
         break;
       }
       default:
@@ -1072,7 +1071,9 @@ function renderPlan(p) {
     app.querySelector('#tb-part').textContent = part.name;
     const steps = part.steps;
     const done = steps.filter((s) => s.done).length;
-    const curIdx = steps.findIndex((s) => !s.done);
+    const curStepP = curStepOf(part);
+    const curIdx = curStepP ? steps.indexOf(curStepP) : -1;
+    const splitAt = splitIndex(part);
     // Höhe jedes Schritts ab Anschlag; Warnung, wenn ein späterer offener Schritt tiefer beginnt
     const allSteps = p.parts.flatMap((x) => x.steps || []);
     const heights = steps.map((s) => stepHeight(p, s, allSteps));
@@ -1080,7 +1081,7 @@ function renderPlan(p) {
     let hi = null;
     steps.forEach((s, i) => {
       const h = heights[i];
-      if (s.done || !h || h.total === null) return;
+      if (doneNow(part, s) || !h || h.total === null) return;
       if (hi && h.total < hi.total) orderWarn[i] = hi;
       if (!hi || h.total > hi.total) hi = { total: h.total, nr: i + 1 };
     });
@@ -1088,8 +1089,8 @@ function renderPlan(p) {
       <div class="chips part-chips">${p.parts.map((x) => `<button class="chip ${x.id === part.id ? 'on' : ''}" data-part="${x.id}">${esc(x.name)}</button>`).join('')}
         <button class="chip" data-a="part-new">${icon('plus')} Teil</button></div>
       ${(() => {
-        const cur = part.steps.find((x) => !x.done);
-        const sub = cur ? `Schritt ${part.steps.indexOf(cur) + 1}: ${esc(placeName(cur, part.steps.indexOf(cur) + 1))}` : '';
+        const cur = curStepOf(part);
+        const sub = cur ? `Schritt ${part.steps.indexOf(cur) + 1}: ${esc(placeName(cur, part.steps.indexOf(cur) + 1))}${sideLabel(part, cur)}` : '';
         return `<button class="btn primary big plan-go" data-a="knit-go">${icon('next')}<span>Weiterstricken${sub ? `<small>${sub}</small>` : ''}</span></button>`;
       })()}
       <div class="plan-head">
@@ -1098,14 +1099,18 @@ function renderPlan(p) {
         ${steps.length > 1 ? `<button class="btn small ${sorting ? 'primary' : ''}" data-a="sort">${icon('sort')}<span>${sorting ? 'Fertig' : 'Sortieren'}</span></button>` : ''}
       </div>
       ${steps.length ? `<ol class="steps">${steps.map((s, i) => {
-        const cls = s.done ? 'done' : i === curIdx ? 'current' : 'open';
+        const dn = doneNow(part, s);
+        const cls = dn ? 'done' : i === curIdx ? 'current' : 'open';
+        const sideChip = splitAt >= 0 && i > splitAt
+          ? `<span class="rem-chip side-chip">${[1, 2].map((k) => `${k}. Seite${s.done || (s.sideDone && s.sideDone[k]) ? ' ✓' : ''}`).join(' · ')}</span>` : '';
         return `<li class="step ${cls}">
-          <button class="step-check" data-toggle="${s.id}" aria-label="${s.done ? 'Als offen markieren' : 'Als erledigt markieren'}">${s.done ? icon('check') : `<span>${i + 1}</span>`}</button>
+          <button class="step-check" data-toggle="${s.id}" aria-label="${dn ? 'Als offen markieren' : 'Als erledigt markieren'}">${dn ? icon('check') : `<span>${i + 1}</span>`}</button>
           <div class="step-main" data-sview="${s.id}">
             ${cls === 'current' ? '<span class="here">Hier bist du</span>' : ''}
             <h3>${esc(s.title)}</h3>
             ${s.desc ? `<p>${esc(s.desc)}</p>` : ''}
             ${s.reminder ? `<span class="rem-chip">${icon('bell')}<span>${reminderLabel(p, s.reminder)}</span></span>` : ''}
+            ${sideChip}
             ${stitchChipHtml(p, part, s)}
             ${heightChipHtml(heights[i], s, orderWarn[i])}
             ${cls === 'current' ? shapeChipHtml(p, part) : ''}
@@ -1179,11 +1184,7 @@ function renderPlan(p) {
     const tg = t.closest('[data-toggle]');
     if (tg) {
       const s = part.steps.find((x) => x.id === tg.dataset.toggle);
-      s.done = !s.done; save(p);
-      if (s.done) {
-        const nx = part.steps.findIndex((x) => !x.done);
-        toast(nx >= 0 ? `Schritt ${part.steps.indexOf(s) + 1} erledigt ✓ · weiter mit Schritt ${nx + 1}` : 'Alle Schritte erledigt ✓');
-      }
+      toast(setStepDone(part, s, !doneNow(part, s))); save(p);
       return renderLeft();
     }
     const sm = t.closest('[data-smove]');
@@ -1213,11 +1214,7 @@ function renderPlan(p) {
       const r = await stepViewDialog(p, part, s);
       if (r === 'edit') return editStep(s);
       if (r === 'toggle') {
-        s.done = !s.done; save(p);
-        if (s.done) {
-          const nx = part.steps.findIndex((x) => !x.done);
-          toast(nx >= 0 ? `Schritt ${part.steps.indexOf(s) + 1} erledigt ✓ · weiter mit Schritt ${nx + 1}` : 'Alle Schritte erledigt ✓');
-        }
+        toast(setStepDone(part, s, !doneNow(part, s))); save(p);
         return renderLeft();
       }
       if (r === 'ablauf') { S.scrollTo = '.shape-card'; return go(`#/projekt/${p.id}`); }
@@ -1534,9 +1531,56 @@ function stepStitches(p, st) {
   return r && !r.needSize && !r.unsure && r.after !== null ? { after: r.after, before: r.before } : null;
 }
 
+// ---------- Seiten nach dem Halsausschnitt ----------
+// Nach „die mittleren … M abk. und beide Seiten getrennt beenden“ wird jede Seite für sich
+// fertig gestrickt: alle folgenden Schritte erst für die 1. Seite, dann für die 2. Seite.
+// Gespeichert: part.side (1|2), je Schritt s.sideDone = { 1: true, 2: true }; s.done erst, wenn beide fertig.
+function splitIndex(part) {
+  const steps = part.steps || [];
+  return steps.findIndex((s) => { const t = stepText(s); return /mittleren\b[^.]*\babk/i.test(t) && /getrennt|beide\s+seiten|jede\s+seite/i.test(t); });
+}
+function isSideStep(part, s) {
+  const k = splitIndex(part);
+  return k >= 0 && part.steps.indexOf(s) > k;
+}
+const curSide = (part) => (part.side === 2 ? 2 : 1);
+// Ist der Schritt für die Seite, die gerade dran ist, erledigt?
+function doneNow(part, s) {
+  if (s.done) return true;
+  return isSideStep(part, s) && !!(s.sideDone && s.sideDone[curSide(part)]);
+}
+function curStepOf(part) {
+  return (part.steps || []).find((s) => !doneNow(part, s)) || null;
+}
+// Abhaken/Wieder öffnen. Bei Seiten-Schritten nur für die aktuelle Seite.
+// Ist die 1. Seite ganz fertig, geht es automatisch mit der 2. Seite weiter. Gibt eine Meldung zurück.
+function setStepDone(part, s, val) {
+  const nr = part.steps.indexOf(s) + 1;
+  if (!isSideStep(part, s)) {
+    s.done = val;
+  } else {
+    const side = curSide(part);
+    s.sideDone = { ...(s.sideDone || {}), [side]: val };
+    s.done = !!(s.sideDone[1] && s.sideDone[2]);
+    if (val && side === 1) {
+      const rest = part.steps.slice(splitIndex(part) + 1);
+      if (rest.every((x) => x.done || (x.sideDone && x.sideDone[1]))) {
+        part.side = 2;
+        const first = rest.find((x) => !x.done);
+        return `Erste Seite fertig ✓ · jetzt die 2. Seite${first ? `, wieder ab Schritt ${part.steps.indexOf(first) + 1}` : ''}`;
+      }
+    }
+  }
+  if (!val) return `Schritt ${nr} wieder offen`;
+  const nx = curStepOf(part);
+  const sideTxt = isSideStep(part, s) ? ` (${curSide(part)}. Seite)` : '';
+  return nx ? `Schritt ${nr} erledigt${sideTxt} ✓ · weiter mit Schritt ${part.steps.indexOf(nx) + 1}` : 'Alle Schritte erledigt ✓';
+}
+const sideLabel = (part, s) => (isSideStep(part, s) ? ` · ${curSide(part)}. Seite` : '');
+
 // Stand des Ablaufs für den aktuellen Schritt eines Teils
 function shapingState(p, part) {
-  const step = (part.steps || []).find((x) => !x.done);
+  const step = curStepOf(part);
   if (!step) return null;
   if (step.shapeOff) return { step, nr: part.steps.indexOf(step) + 1, off: true };
   const sh = parseShaping(p, step);
@@ -1547,8 +1591,8 @@ function shapingState(p, part) {
   const idx = part.steps.indexOf(step);
   const chain = stitchChain(p, part.steps, idx);
   // Nach „beide Seiten getrennt beenden“ wird der Ablauf je Seite gestrickt: erst Seite 1, dann Seite 2
-  const perSide = !!(chain && chain.how === 'seite');
-  const pass = perSide && step.pass === 2 ? 2 : 1;
+  const perSide = isSideStep(part, step);
+  const pass = perSide ? curSide(part) : 1;
   // Nur Einträge dieser Seite zählen, die genau zum Ablauf passen (Art, Anzahl, beidseitig)
   const mine = logOf(part).filter((e) => e.stepId === step.id && (e.pass || 1) === pass);
   const fits = (e) => { const ev = sh.events[e.ev]; return ev && e.kind === ev.kind && e.count === ev.count && !!e.both === !!ev.both; };
@@ -1619,21 +1663,12 @@ function shapeCardHtml(p, part) {
     </div>`;
   }
   const sideTag = st.perSide ? ` · ${st.pass}. Seite` : '';
-  if (st.next < 0 && st.perSide && st.pass === 1) {
-    return `<div class="card shape-card">
-      <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}${sideTag}</span><span class="pill">${total}/${total}</span></div>
-      <div class="log-hint ok">Erste Seite fertig ✓${st.base !== null ? ` · ${st.afterEv[st.afterEv.length - 1]} M` : ''}</div>
-      <p class="shape-sub">Jetzt kommt die zweite Seite des Halsausschnitts${st.base !== null ? `, wieder mit ${st.base} M` : ''}.</p>
-      <div class="btn-row"><button class="btn primary big" data-c="shape-pass2">${icon('repeat')}<span>Zweite Seite starten</span></button>
-      <button class="btn big" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>
-    </div>`;
-  }
   if (st.next < 0) {
+    const endN = st.base !== null ? st.afterEv[st.afterEv.length - 1] : st.sh.after;
     return `<div class="card shape-card">
       <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}${sideTag}</span><span class="pill">${total}/${total}</span></div>
-      ${st.perSide ? '<div class="log-hint ok">Beide Seiten fertig ✓</div>' : ''}
-      <div class="log-hint ok">Alles notiert ✓${st.sh.after !== null ? ` · laut Anleitung jetzt ${st.sh.after} M` : ''}</div>
-      <div class="btn-row"><button class="btn primary" data-c="step-done" data-step="${st.step.id}">${icon('check')}<span>Schritt ${st.nr} erledigt</span></button>
+      <div class="log-hint ok">Alles notiert ✓${endN !== null && endN !== undefined ? ` · jetzt ${endN} M${st.perSide ? ' auf dieser Seite' : ''}` : ''}</div>
+      <div class="btn-row"><button class="btn primary" data-c="step-done" data-step="${st.step.id}">${icon('check')}<span>Schritt ${st.nr} erledigt${st.perSide ? ` (${st.pass}. Seite)` : ''}</span></button>
       <button class="btn" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>
     </div>`;
   }
@@ -1705,7 +1740,7 @@ function shapeChipHtml(p, part) {
   if (st.chainOk === false) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">⚠ <span>Ablauf passt nicht zum Schritt davor – bitte prüfen</span></button>`;
   if (!st.confirmed) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: bitte einmal prüfen</span></button>`;
   const side = st.perSide ? ` · ${st.pass}. Seite` : '';
-  const txt = st.perSide && st.pass === 1 && st.next < 0 ? 'Ablauf: 1. Seite fertig – weiter mit der 2. Seite' : `Ablauf: ${st.done} von ${total} Reihen erledigt${side}`;
+  const txt = `Ablauf: ${st.done} von ${total} Reihen erledigt${side}`;
   return `<span class="rem-chip">${icon('list')}<span>${txt}</span></span>`;
 }
 
@@ -1795,8 +1830,7 @@ function needleHtml(st, part) {
   const lbl = st.perSide ? `${st.pass}. Seite${st.sh.before === null ? ', gerechnet' : ''}` : st.baseInfo;
   return `<div class="needle-box"><div class="needle-label">Auf der Nadel${lbl ? ` (${lbl})` : ''}</div><div class="needle-now">${nn.now} M</div>
     ${nn.after !== null ? `<div class="needle-next">nach ${rowWord(part)} ${nn.row}: <strong>${nn.after === 0 ? 'alle abgekettet' : `${nn.after} M`}</strong></div>`
-      : st.perSide && st.pass === 1 ? `<div class="needle-next">Erste Seite fertig ✓</div><button type="button" class="btn light pass2-btn" data-pass2="1">${icon('repeat')}<span>Zweite Seite starten</span></button>`
-      : `<div class="needle-next">${st.perSide ? 'Beide Seiten fertig ✓' : 'Ablauf fertig ✓'}</div>`}</div>`;
+      : `<div class="needle-next">${st.perSide ? `Fertig für die ${st.pass}. Seite ✓` : 'Ablauf fertig ✓'}</div>`}</div>`;
 }
 
 function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
@@ -1861,12 +1895,6 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
       };
       el.addEventListener('click', async (e) => {
         if (e.target.closest('[data-pdf]')) return close('pdf');
-        if (e.target.closest('[data-pass2]')) {
-          step.pass = 2; step.sides = null;
-          await save(p);
-          toast('Zweite Seite: Ablauf startet neu');
-          refresh(); onChange();
-        }
       });
       el.querySelector('#shape-list').addEventListener('click', async (e) => {
         const sbtn = e.target.closest('[data-sside]');
@@ -1914,7 +1942,7 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
 // Soll-Maschenzahl laut Fahrplan: vor und nach dem aktuellen Schritt
 function expectedStitches(p, part) {
   const steps = part.steps || [];
-  const i = steps.findIndex((x) => !x.done);
+  const i = steps.indexOf(curStepOf(part));
   const step = i >= 0 ? steps[i] : null;
   const info = stepStitches(p, step);
   let before = info ? info.before : null;
@@ -1991,7 +2019,7 @@ function placeName(s, nr) {
 function heightPlaces(p, part) {
   const all = p.parts.flatMap((x) => x.steps || []);
   return (part.steps || []).map((s, i) => ({ s, nr: i + 1, h: stepHeight(p, s, all) }))
-    .filter((x) => !x.s.done && x.h && x.h.total !== null)
+    .filter((x) => !doneNow(part, x.s) && x.h && x.h.total !== null)
     .map((x) => ({ step: x.s, nr: x.nr, cm: x.h.total, name: placeName(x.s, x.nr) }));
 }
 
@@ -2148,7 +2176,7 @@ function tallySuggestions(p, part) {
   const sc = stitchCount(part);
   if (sc !== null && sc > 0) out.push([sc, 'Maschenzahl']);
   const steps = part.steps || [];
-  const i = steps.findIndex((x) => !x.done);
+  const i = steps.indexOf(curStepOf(part));
   const upto = i < 0 ? steps.length : i + 1; // aktueller Schritt zählt mit („161 M anschlagen“)
   const ch = stitchChain(p, steps, upto);
   if (ch && ch.count > 0 && !out.some(([n]) => n === ch.count)) out.push([ch.count, `laut Fahrplan, Schritt ${ch.nr}`]);
@@ -2449,10 +2477,11 @@ function stepViewDialog(p, part, s) {
   const src = s.src || null;
   const ins = src && src.ins ? p.instructions.find((x) => x.id === src.ins) : null;
   const orig = src && src.raw && src.raw.trim() !== text ? src.raw.trim() : null;
-  const current = !s.done && part.steps.find((x) => !x.done) === s;
+  const dn = doneNow(part, s);
+  const current = !dn && curStepOf(part) === s;
   const hasAblauf = current && sh && sh.events && sh.events.length && !s.shapeOff;
   return modal({
-    title: `Schritt ${nr}${s.done ? ' · erledigt ✓' : current ? ' · hier bist du' : ''}`,
+    title: `Schritt ${nr}${sideLabel(part, s)}${dn ? ' · erledigt ✓' : current ? ' · hier bist du' : ''}`,
     wide: true,
     body: `
       <div class="sv-text">${esc(text)}</div>
@@ -2465,7 +2494,7 @@ function stepViewDialog(p, part, s) {
     actions: [
       { label: 'Bearbeiten', kind: 'left', value: 'edit' },
       { label: 'Schließen', value: null },
-      { label: s.done ? 'Wieder öffnen' : 'Schritt erledigt ✓', kind: 'primary', value: 'toggle' },
+      { label: dn ? 'Wieder öffnen' : `Schritt erledigt${isSideStep(part, s) ? ` (${curSide(part)}. Seite)` : ''} ✓`, kind: 'primary', value: 'toggle' },
     ],
     onMount: (el, close) => el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-v]');

@@ -767,3 +767,5 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .plan-go > span { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; }
 .plan-go small { font-size: 14px; font-weight: 600; opacity: .9; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-chip { background: var(--sand); font-weight: 700; }
+.side-chip { border: 0; cursor: pointer; }
+.app-version { color: var(--muted); }

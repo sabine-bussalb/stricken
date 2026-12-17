@@ -61,7 +61,17 @@ async function start() {
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   document.addEventListener('pointerdown', unlockAudio, { once: true });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // Neue Version heruntergeladen → einmal neu laden, damit sie sofort gilt (alle Daten sind gespeichert)
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;
+      reloaded = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('./sw.js').then((r) => r.update && r.update()).catch(() => {});
+  }
 
   try {
     S.projects = await db.getAll('projects');
@@ -112,6 +122,16 @@ function backupLine() {
   return S.lastBackup ? `Letzte Sicherung: ${fmtDate(S.lastBackup)}` : 'Noch keine Sicherung erstellt';
 }
 
+// Versionsnummer der App (aus dem Offline-Speicher), damit man sieht, ob ein Update angekommen ist
+async function showVersion() {
+  try {
+    const keys = await caches.keys();
+    const v = keys.map((k) => (k.match(/^stricken-v(\d+)$/) || [])[1]).filter(Boolean).map(Number).sort((a, b) => b - a)[0];
+    const el = document.getElementById('app-version');
+    if (el && v) el.textContent = ` · Version ${v}`;
+  } catch (e) { /* ohne Offline-Speicher keine Anzeige */ }
+}
+
 function renderList() {
   const counts = { aktiv: 0, geplant: 0, fertig: 0 };
   S.projects.forEach((p) => { counts[p.status] = (counts[p.status] || 0) + 1; });
@@ -124,7 +144,7 @@ function renderList() {
   app.innerHTML = `
   <div class="screen">
     <header class="topbar list-top">
-      <div class="topbar-title"><h1>Meine Projekte</h1><div class="sub">${backupLine()}</div></div>
+      <div class="topbar-title"><h1>Meine Projekte</h1><div class="sub">${backupLine()}<span class="app-version" id="app-version"></span></div></div>
       <button class="btn" data-act="share">${icon('share')}<span>Weitergeben</span></button>
       <button class="btn" data-act="backup">${icon('shield')}<span>Sicherung</span></button>
       <button class="btn primary" data-act="new">${icon('plus')}<span>Neues Projekt</span></button>
@@ -138,6 +158,7 @@ function renderList() {
     </main>
   </div>`;
 
+  showVersion();
   app.querySelectorAll('[data-thumb]').forEach(async (el) => {
     const url = await fileUrl(el.dataset.thumb);
     if (url) el.innerHTML = `<img src="${url}" alt="">`;
@@ -1102,7 +1123,7 @@ function renderPlan(p) {
         const dn = doneNow(part, s);
         const cls = dn ? 'done' : i === curIdx ? 'current' : 'open';
         const sideChip = splitAt >= 0 && i > splitAt
-          ? `<span class="rem-chip side-chip">${[1, 2].map((k) => `${k}. Seite${s.done || (s.sideDone && s.sideDone[k]) ? ' ✓' : ''}`).join(' · ')}</span>` : '';
+          ? `<button type="button" class="rem-chip side-chip" data-a="side-pick">${[1, 2].map((k) => `${k === curSide(part) ? '<strong>' : ''}${k}. Seite${s.done || (s.sideDone && s.sideDone[k]) ? ' ✓' : ''}${k === curSide(part) ? '</strong>' : ''}`).join(' · ')}</button>` : '';
         return `<li class="step ${cls}">
           <button class="step-check" data-toggle="${s.id}" aria-label="${dn ? 'Als offen markieren' : 'Als erledigt markieren'}">${dn ? icon('check') : `<span>${i + 1}</span>`}</button>
           <div class="step-main" data-sview="${s.id}">
@@ -1164,6 +1185,17 @@ function renderPlan(p) {
       </div>`;
   };
 
+  // Welche Seite (nach dem Halsausschnitt) gerade gestrickt wird – zum Korrigieren
+  const pickSide = async () => {
+    const r = await modal({
+      title: 'Welche Seite strickst du gerade?',
+      body: `<p>Nach dem Halsausschnitt strickst du jede Seite für sich fertig. Die App merkt sich, welche Seite gerade dran ist.</p>
+        <div class="stack">${[1, 2].map((k) => `<button class="btn big ${k === curSide(part) ? 'primary' : ''}" data-k="${k}">${k}. Seite${k === curSide(part) ? ' (jetzt)' : ''}</button>`).join('')}</div>`,
+      onMount: (el, close) => el.addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b) close(+b.dataset.k); }),
+    });
+    if (r === 1 || r === 2) { part.side = r; await save(p); toast(`Jetzt: ${r}. Seite`); renderLeft(); }
+  };
+
   let noteTimer;
   app.oninput = (e) => {
     if (e.target.id === 'plan-notes') {
@@ -1181,6 +1213,7 @@ function renderPlan(p) {
     if (pt) { p.currentPartId = pt.dataset.part; save(p); return renderLeft(); }
     const lg = t.closest('[data-log]');
     if (lg) { if (await editLogEntry(p, part, lg.dataset.log)) renderLeft(); return; }
+    if (t.closest('[data-a="side-pick"]')) { await pickSide(); return; }
     const tg = t.closest('[data-toggle]');
     if (tg) {
       const s = part.steps.find((x) => x.id === tg.dataset.toggle);
@@ -1262,6 +1295,7 @@ function renderPlan(p) {
       case 'stitches': if (await stitchDialog(p, part)) renderLeft(); break;
       case 'tally': await tallyDialog(p, part); renderLeft(); break;
       case 'knit-go': S.scrollTo = '.shape-card'; go(`#/projekt/${p.id}`); break;
+      case 'side-pick': await pickSide(); break;
       case 'step-add': {
         const s = { id: uid(), title: '', desc: '', done: false, reminder: null };
         const r = await stepDialog(p, part, s, true);

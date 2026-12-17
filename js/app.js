@@ -1200,10 +1200,9 @@ function renderPlan(p) {
   const logSectionHtml = () => {
     const log = sortedLog(p, part);
     // Nach „beide Seiten getrennt beenden“ stimmt die mitgezählte Maschenzahl (fürs ganze Teil) nicht mehr
+    const curStep = curStepOf(part);
     const split = !!(curStep && isSideStep(part, curStep));
     const sc = split ? null : stitchCount(part);
-    const show = part.show || {};
-    const showLog = !!show.log;
     const after = runningStitches(p, part);
     return `<section class="log-section">
       <div class="plan-head">

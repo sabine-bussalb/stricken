@@ -564,7 +564,7 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
   .counter-grid { grid-template-columns: 1fr; }
   /* Anleitung groß, Zähler darunter (nach unten scrollen) */
   .knit-layout { grid-template-rows: auto auto; }
-  .instr-pane { height: calc(100dvh - 190px - env(safe-area-inset-top)); min-height: 420px; }
+  .instr-pane { height: calc(100dvh - var(--top-h, 190px) - 16px - env(safe-area-inset-bottom)); min-height: 380px; }
   .viewer-head { padding: 6px 8px; gap: 8px; }
   .viewer-head .segmented button > span:not(.count) { display: none; }
   .viewer-head .segmented button { padding: 0 12px; }
@@ -753,3 +753,11 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .ms-val span { font-size: 26px; font-weight: 800; color: var(--muted); }
 .height-card .hc-next { font-size: 18px; margin: 0 0 6px; }
 .height-card.alarm .hc-next { color: #fff; }
+
+/* Zoom-Anzeige: vergrößert als deutlicher Knopf „zurück auf 100 %“ */
+.zlabel.zoomed { border: 2px solid var(--accent); color: var(--accent); background: var(--accent-light); padding: 0 10px; font-weight: 800; }
+@media (max-width: 640px) {
+  /* Leiste unter der Anleitung: lieber umbrechen als etwas abschneiden */
+  .viewer-toolbar { flex-wrap: wrap; justify-content: space-around; row-gap: 2px; }
+  .zlabel.zoomed { padding: 0 8px; }
+}

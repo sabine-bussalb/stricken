@@ -3,6 +3,8 @@ import { icon } from './icons.js';
 import { db } from './db.js';
 import { esc, clamp, fileUrl } from './util.js';
 
+// Prozentzahl; vergrößert/verkleinert mit ↺, damit klar ist: antippen = zurück auf 100 %
+const zoomText = (z) => `${Math.round(z * 100)} %${z !== 1 ? ' ↺' : ''}`;
 const MINZ = 0.5;
 const MAXZ = 5;
 const TABS = [
@@ -195,7 +197,7 @@ export class Viewer {
       <div class="tb-group">${nav}</div>
       <div class="tb-group">
         <button class="icon-btn" data-v="zout" aria-label="Verkleinern">${icon('zoomOut')}</button>
-        <button class="tb-label tb-btn" data-v="zreset" id="zlabel" aria-label="Zoom zurücksetzen">${Math.round((cur.zoom || 1) * 100)} %</button>
+        <button class="tb-label tb-btn zlabel ${(cur.zoom || 1) !== 1 ? 'zoomed' : ''}" data-v="zreset" id="zlabel" aria-label="Zurück auf 100 %">${zoomText(cur.zoom || 1)}</button>
         <button class="icon-btn" data-v="zin" aria-label="Vergrößern">${icon('zoomIn')}</button>
       </div>
       <div class="tb-group">
@@ -477,7 +479,7 @@ export class Viewer {
     const pl = this.root.querySelector('#pagelabel');
     if (pl && cur.type === 'pdf') pl.textContent = `Seite ${cur.page} / ${this.numPages}`;
     const zl = this.root.querySelector('#zlabel');
-    if (zl) zl.textContent = `${Math.round(zoom * 100)} %`;
+    if (zl) { zl.textContent = zoomText(zoom); zl.classList.toggle('zoomed', zoom !== 1); }
     if (this.pendingScroll) {
       this.vp.scrollLeft = this.pendingScroll.left;
       this.vp.scrollTop = this.pendingScroll.top;

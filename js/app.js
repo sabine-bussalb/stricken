@@ -1012,7 +1012,15 @@ function renderKnit(p) {
     S.scrollTo = null;
     if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
   }
-  S.cleanup = () => { viewer.destroy(); cp.onclick = null; };
+  // Anleitungsbereich passend zur tatsächlichen Höhe der Kopfzeile (damit die Leiste unten sichtbar bleibt)
+  const fitPane = () => {
+    const tb = app.querySelector('.knit-screen .topbar');
+    if (tb) document.documentElement.style.setProperty('--top-h', `${tb.offsetHeight}px`);
+  };
+  fitPane();
+  window.addEventListener('resize', fitPane);
+  window.addEventListener('orientationchange', fitPane);
+  S.cleanup = () => { viewer.destroy(); cp.onclick = null; window.removeEventListener('resize', fitPane); window.removeEventListener('orientationchange', fitPane); };
 }
 
 async function repeatDialog(p, part) {

@@ -808,3 +808,13 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .kp-current .card { margin-top: 12px; box-shadow: none; }
 .kp-done { width: 100%; margin-top: 12px; }
 .kp-current .hc-cm { white-space: normal; }
+.kp-orig { margin-top: 12px; padding: 10px 12px; border-left: 4px solid var(--accent); background: var(--sand); border-radius: 0 var(--radius-s) var(--radius-s) 0; }
+.kp-orig p { margin: 6px 0 0; white-space: pre-wrap; }
+.kp-orig-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.kp-orig-btns .btn { background: rgba(255, 255, 255, .7); }
+.kp-was { margin-top: 8px; font-size: 15px; color: var(--muted); }
+.kp-was summary { cursor: pointer; font-weight: 700; }
+.kp-app { margin-top: 12px; padding: 10px 12px; border: 1.5px dashed var(--line); border-radius: var(--radius-s); }
+.kp-app ul { margin: 6px 0 0; padding-left: 20px; }
+.kp-app li + li { margin-top: 4px; }
+.kp-warn { color: #8A5A00; font-weight: 700; }

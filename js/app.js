@@ -4,7 +4,7 @@ import { keepAwake } from './wakelock.js';
 import { Viewer, forgetPdf, getDoc } from './viewer.js';
 import { pdfLines, textLines, suggestSteps, stepFromText, detectSizes, stepForSize } from './extract.js';
 import { buildBackup, readBackup, restoreBackup } from './backup.js';
-import { parseShaping, stepText, logDelta, stitchChain, stepHeight } from './shaping.js';
+import { parseShaping, stepText, logDelta, stitchChain, stepHeight, sizedText } from './shaping.js';
 import {
   uid, esc, num, fmt, fmtDate, clamp, cmFromRows, rowsFromCm, rowsPerCm, reminderLabel, nextReminder,
   stepProgress, storeFile, fileUrl, deleteFile, pickFiles, shrinkImage, modal, confirmBox, promptBox,
@@ -809,6 +809,16 @@ function renderKnit(p) {
   const reachedKey = (r) => (r && r.reached ? `${r.step.id}:${r.occurrence || 0}` : null);
   let lastKey = reachedKey(nextReminder(p, part));
   let showAllDone = false; // im Fahrplan auch alle früheren erledigten Schritte zeigen
+  // Anleitung oben an der Stelle des Schritts öffnen
+  const showInPdf = async (s) => {
+    const ins = s.src && p.instructions.find((x) => x.id === s.src.ins);
+    if (!ins) return;
+    p.view = p.view || { sel: {} }; p.view.sel = p.view.sel || {};
+    p.view.tab = ins.type || 'pdf'; p.view.sel[p.view.tab] = ins.id;
+    if (s.src.page) ins.page = s.src.page;
+    await save(p);
+    route();
+  };
 
   const tallyBtn = () => {
     const t = tallyOf(part);
@@ -1007,6 +1017,12 @@ function renderKnit(p) {
       case 'shape-size': p.patternSize = +b.dataset.size; save(p); toast(`${p.patternSize + 1}. Größe gewählt. Gilt für alle Schritte dieses Projekts.`); renderCounter(); break;
       case 'log-all': go(`#/projekt/${p.id}/fahrplan`); break;
       case 'kp-more': showAllDone = !showAllDone; renderCounter(); break;
+      case 'kp-fix': {
+        const s = part.steps.find((x) => x.id === b.dataset.step);
+        if (s && (await fixTextDialog(p, s))) { await save(p); toast('Korrigiert · die App rechnet jetzt mit deinem Text'); renderCounter(); }
+        break;
+      }
+      case 'kp-pdf': { const s = part.steps.find((x) => x.id === b.dataset.step); if (s) await showInPdf(s); break; }
       case 'kp-view': {
         const s = part.steps.find((x) => x.id === b.dataset.step);
         if (!s) break;
@@ -1017,14 +1033,7 @@ function renderKnit(p) {
           if (res === 'delete') part.steps = part.steps.filter((x) => x !== s);
           if (res) { save(p); renderCounter(); }
         } else if (r === 'ablauf') { const t = cp.querySelector('.shape-card'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-        else if (r === 'pdf') {
-          const ins = p.instructions.find((x) => x.id === s.src.ins);
-          p.view = p.view || { sel: {} }; p.view.sel = p.view.sel || {};
-          p.view.tab = 'pdf'; p.view.sel.pdf = ins.id;
-          if (s.src.page) ins.page = s.src.page;
-          await save(p);
-          route();
-        }
+        else if (r === 'pdf') await showInPdf(s);
         break;
       }
       case 'stitches': if (await stitchDialog(p, part)) renderCounter(); break;
@@ -2171,6 +2180,39 @@ function refSteps(p, part, s) {
   return { name: other.name, steps: (other.steps || []).filter((x) => stepText(x).toLowerCase().includes(word)) };
 }
 
+// Text eines Schritts korrigieren (z. B. wenn die PDF falsch gelesen wurde).
+// Der neue Text ersetzt den alten; Höhe, Maschenzahl und Ablauf werden daraus neu berechnet.
+// Der zuerst gelesene Text bleibt zum Vergleich in src.orig.
+function fixTextDialog(p, s) {
+  const src = s.src || {};
+  const shown = (src.raw || stepText(s)).trim();
+  return modal({
+    title: 'Text korrigieren',
+    wide: true,
+    body: `<p>Schreib den Text so, wie er in deiner Anleitung steht. Die App rechnet danach mit diesem Text.</p>
+      <label class="field"><span>Text aus der Anleitung</span><textarea id="fx-text" rows="${Math.max(4, Math.min(12, Math.ceil(shown.length / 34) + 1))}">${esc(shown)}</textarea></label>
+      ${src.ins ? '<small class="muted">Tipp: Mit „In der PDF zeigen“ kannst du vorher nachsehen.</small>' : ''}`,
+    actions: [
+      { label: 'Abbrechen', value: null },
+      {
+        label: 'Übernehmen', kind: 'primary',
+        handler: (el) => {
+          const t = el.querySelector('#fx-text').value.replace(/\s+/g, ' ').trim();
+          if (!t) { toast('Bitte gib einen Text ein.'); return false; }
+          return t;
+        },
+      },
+    ],
+  }).then((t) => {
+    if (!t || t === shown) return false;
+    s.src = { ...src, orig: src.orig || shown, raw: t, fixed: true };
+    s.title = stepFromText(t).title || t;
+    s.desc = t;
+    s.shapeOk = null; // Ablauf einmal neu prüfen lassen
+    return true;
+  });
+}
+
 // Fahrplan im Stricken-Bildschirm: alle Schritte untereinander, der aktuelle aufgeklappt mit allem,
 // was man dafür braucht (Höhe, Ablauf der Ab-/Zunahmen, Abhaken). Antippen eines Schritts zeigt ihn ganz.
 function knitPlanHtml(p, part, rem, showAllDone) {
@@ -2206,14 +2248,39 @@ function knitPlanHtml(p, part, rem, showAllDone) {
   if (cur) {
     const nr = curIdx + 1;
     const h = stepHeight(p, cur, all);
-    // Gekürzter Titel („…“) → ganzen Text als Überschrift, sonst Titel plus Beschreibung
-    const cut = /…\s*$/.test(cur.title || '') && cur.desc;
-    const headline = cut ? cur.desc : cur.title;
-    const showText = cut ? '' : (cur.desc || '').trim();
+    const place = placeName(cur, nr);
+    const headline = /^Schritt /.test(place) ? cur.title : place;
+    // Braunes Kästchen: Text aus der Anleitung (oder von ihr korrigiert) – damit rechnet die App
+    const src = cur.src || {};
+    const shown = (src.raw || stepText(cur)).trim();
+    const ins = src.ins ? p.instructions.find((x) => x.id === src.ins) : null;
+    const origHead = src.fixed ? 'Von dir korrigiert' : src.raw ? `So steht es in der Anleitung${src.page ? ` · Seite ${src.page}` : ''}` : 'Dein Text zu diesem Schritt';
+    const origHtml = `<div class="kp-orig">
+      <div class="kp-ref-head">${origHead}</div>
+      <p>${esc(shown)}</p>
+      ${src.fixed && src.orig ? `<details class="kp-was"><summary>Vorher gelesen</summary><p>${esc(src.orig)}</p></details>` : ''}
+      <div class="kp-orig-btns"><button type="button" class="btn small" data-c="kp-fix" data-step="${cur.id}">${icon('edit')}<span>Korrigieren</span></button>
+        ${ins ? `<button type="button" class="btn small" data-c="kp-pdf" data-step="${cur.id}">${icon('pdf')}<span>In der PDF zeigen</span></button>` : ''}</div>
+    </div>`;
+    // Was die App daraus gelesen hat
+    const sh = parseShaping(p, cur);
+    const sz = sizedText(p, stepText(cur));
+    const got = [];
+    if (sz && sz.trim() !== shown) got.push(`Für deine Größe: „${esc(sz.trim())}“`);
+    if (h) got.push(`Höhe: <strong>${heightText(h)}</strong>`);
+    if (sh && sh.needSize) got.push('Mehrere Größen – bitte unten deine Größe wählen');
+    else if (sh && sh.unsure) got.push(`<span class="kp-warn">⚠ Nicht sicher verstanden: ${esc(sh.unsure)}</span>`);
+    else if (sh && sh.events && sh.events.length) {
+      // Gleiche aufeinanderfolgende Einträge zusammenfassen: „4× 1 M abnehmen“
+      const groups = [];
+      sh.events.forEach((ev) => { const t = evVerb(ev); const g = groups[groups.length - 1]; if (g && g.t === t) g.n += 1; else groups.push({ t, n: 1 }); });
+      got.push(`<strong>${groups.map((g) => `${g.n}× ${g.t}`).join(', dann ')}</strong>`);
+      if (sh.before !== null) got.push(`Maschen: <strong>${sh.before} M → ${sh.after === 0 ? 'alle abgekettet' : `${sh.after} M`}</strong>`);
+    }
+    if (!h && !(sh && (sh.events && sh.events.length || sh.unsure || sh.needSize))) got.push('Keine Höhe und keine Ab- oder Zunahmen erkannt');
+    const appHtml = `<div class="kp-app"><div class="kp-ref-head">Das hat die App daraus gelesen</div><ul>${got.map((x) => `<li>${x}</li>`).join('')}</ul></div>`;
     // Wie weit noch? Höhe (cm) bzw. Erinnerung in Reihen
     const hc = heightCardHtml(p, part);
-    const hsNow = heightState(p, part);
-    const hcHere = !!(hc && hsNow && hsNow.place && hsNow.place.step === cur); // Höhenkarte nennt die Höhe schon
     let dist = '';
     if (!hc && rem && rem.step === cur && !rem.reached) {
       const left = rem.unit === 'cm' ? `${fmt(rem.remaining)} cm` : `${Math.round(rem.remaining)} ${rowWord(part, Math.round(rem.remaining) !== 1)}`;
@@ -2224,20 +2291,20 @@ function knitPlanHtml(p, part, rem, showAllDone) {
     let refHtml = '';
     if (ref) {
       refHtml = ref.steps.length
-        ? `<div class="kp-ref"><div class="kp-ref-head">So steht es beim ${esc(ref.name)}:</div>
-            ${ref.steps.map((x) => `<p>${esc(stepText(x).trim())}</p>`).join('')}
-            ${split >= 0 && curIdx > split ? '<p class="kp-ref-note">Hier strickst du jede Seite einzeln: Was dort „beidseitig“ heißt, machst du auf jeder Seite nur am äußeren Rand (Armausschnitt-Seite).</p>' : ''}</div>`
-        : `<div class="kp-ref muted">Die genauen Angaben stehen beim ${esc(ref.name)}${p.parts.some((x) => x.name === ref.name) ? ', dort aber in keinem Schritt, der dazu passt' : ''}. Bitte dort in der Anleitung nachsehen.</div>`;
+        ? `<div class="kp-orig"><div class="kp-ref-head">Und so steht es beim ${esc(ref.name)}:</div>
+            ${ref.steps.map((x) => `<p>${esc(((x.src && x.src.raw) || stepText(x)).trim())}</p>`).join('')}
+            ${split >= 0 && curIdx > split ? '<p class="kp-ref-note">Hinweis der App: Hier strickst du jede Seite einzeln. Was dort „beidseitig“ heißt, machst du auf jeder Seite nur am äußeren Rand (Armausschnitt-Seite).</p>' : ''}</div>`
+        : `<div class="kp-orig muted">Die genauen Angaben stehen beim ${esc(ref.name)}${p.parts.some((x) => x.name === ref.name) ? ', dort aber in keinem Schritt, der dazu passt' : ''}. Bitte dort in der Anleitung nachsehen.</div>`;
     }
     const st = shapingState(p, part);
     const shapeDoneBtn = st && st.confirmed && st.next < 0; // Ablauf-Karte hat schon „Schritt erledigt“
     html += `<li class="ks kp-current">
       <div class="here">Hier bist du · Schritt ${nr} von ${steps.length}${sideLabel(part, cur)}</div>
       <button type="button" class="kp-title" data-c="kp-view" data-step="${cur.id}">${esc(headline)}</button>
-      ${showText ? `<p class="kp-desc">${esc(showText)}</p>` : ''}
-      ${h && !hcHere ? `<div class="kp-hline">${icon('ruler')}<span>${heightText(h)}</span></div>` : ''}
-      ${dist}
+      ${origHtml}
       ${refHtml}
+      ${appHtml}
+      ${dist}
       ${hc}
       ${shapeCardHtml(p, part)}
       ${shapeDoneBtn ? '' : `<button class="btn primary big kp-done" data-c="step-done" data-step="${cur.id}">${icon('check')}<span>Schritt ${nr} erledigt${isSideStep(part, cur) ? ` (${curSide(part)}. Seite)` : ''}</span></button>`}

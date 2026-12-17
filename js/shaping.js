@@ -219,7 +219,15 @@ export function stitchChain(p, steps, i) {
     if (/\bwie (?:das|beim|den|die|der)\s/i.test(t)) cur = null; // „Wie das Rückenteil str.“
     const sh = parseShaping(p, st);
     if (sh && sh.unsure) { cur = null; continue; }
-    if (sh && sh.events) { cur = sh.after !== null ? { count: sh.after, nr: j + 1, how: 'nach' } : null; continue; }
+    if (sh && sh.events) {
+      if (sh.after !== null) cur = { count: sh.after, nr: j + 1, how: 'nach' };
+      else if (cur) {
+        // Keine Zahl im Text („in jeder 2. R 2x 2 und 5x 1 M abn.“): von der bekannten Zahl weiterrechnen
+        const n = cur.count + sh.events.reduce((a, ev) => a + logDelta(ev), 0);
+        cur = n > 0 ? { count: n, nr: j + 1, how: cur.how === 'seite' ? 'seite' : 'nach' } : null;
+      }
+      continue;
+    }
     const a = t.match(/(\d+)\s*M(?:aschen)?\b(?:(?!\d+\s*M\b)[\s\S]){0,60}?(?:anschlag|auffass)/i);
     if (a) cur = { count: +a[1], nr: j + 1, how: 'anschlag' };
   }
@@ -254,4 +262,30 @@ export function stepHeight(p, st, allSteps) {
     return { total: rib !== null ? cm + rib : null, cm, rib, from: 'muster', muster: name, label: m[0] };
   }
   return { total: null, cm, from: 'unklar', label: m[0] };
+}
+
+// ---------- Verweise auf andere Teile ----------
+// „… wie beim Rückenteil arb.“, „gegengleich zum linken Vorderteil“ → { mirror, adj, noun } oder null
+export function findRef(text) {
+  const t = String(text || '');
+  const m = t.match(/\b(?:[Ww]ie\s+(?:beim|bei\s+dem|bei\s+der|am|im)|[Gg]egengleich(?:\s+(?:zum|zur|wie\s+(?:beim|am|im)))?)\s+(?:(linke\w*|rechte\w*)\s+)?([A-ZÄÖÜ][\wäöüß-]+)?/);
+  if (!m) return null;
+  return { mirror: /gegengleich/i.test(m[0]), adj: m[1] ? m[1].toLowerCase() : null, noun: m[2] || null };
+}
+
+// Ab-/Zunahmen aus dem Schritt eines anderen Teils übernehmen.
+// perSide: Hier wird nur eine Seite gestrickt (nach „beide Seiten getrennt beenden“). Dann gilt
+// „beidseitig“ nur für den äußeren Rand, und Teilsätze zum Halsausschnitt gehören zum anderen Teil.
+// Gibt den Text zurück, mit dem gerechnet wird, und ob danach alle Maschen abgekettet sein müssen.
+export function refShapingText(text, perSide) {
+  let t = String(text || '');
+  let mustEnd = false;
+  if (perSide) {
+    const parts = t.split(/,\s*(?=(?:dann|anschließend)\b)/i);
+    const keep = parts.filter((x) => !/hals/i.test(x));
+    if (keep.length < parts.length && parts.some((x) => /hals/i.test(x) && /restl/i.test(x))) mustEnd = true;
+    t = keep.join(', ').replace(/\b(?:beids\.?|beidseitig\w*|an beiden seiten|an jeder seite)\s*/gi, '');
+    if (!/[.!]\s*$/.test(t)) t += '.';
+  }
+  return { text: t, mustEnd };
 }

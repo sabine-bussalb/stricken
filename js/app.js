@@ -4,7 +4,7 @@ import { keepAwake } from './wakelock.js';
 import { Viewer, forgetPdf, getDoc } from './viewer.js';
 import { pdfLines, textLines, suggestSteps, stepFromText, detectSizes, stepForSize } from './extract.js';
 import { buildBackup, readBackup, restoreBackup } from './backup.js';
-import { parseShaping, stepText, logDelta, stitchChain, stepHeight, sizedText } from './shaping.js';
+import { parseShaping, stepText, logDelta, stitchChain, stepHeight, findRef, refShapingText } from './shaping.js';
 import {
   uid, esc, num, fmt, fmtDate, clamp, cmFromRows, rowsFromCm, rowsPerCm, reminderLabel, nextReminder,
   stepProgress, storeFile, fileUrl, deleteFile, pickFiles, shrinkImage, modal, confirmBox, promptBox,
@@ -910,7 +910,7 @@ function renderKnit(p) {
     // Erinnerung zum aktuellen Schritt steht direkt im Fahrplan; eigene Karte nur, wenn es so weit ist
     // oder sie zu einem anderen Schritt gehört
     let remCard = '';
-    if (rem && (rem.reached || rem.step !== curStep)) {
+    if (rem && rem.reached && rem.step !== curStep) {
       const unitWord = rem.unit === 'cm' ? 'cm' : rowWord(part, true);
       const remaining = rem.unit === 'cm' ? `${fmt(rem.remaining)} cm` : `${Math.round(rem.remaining)} ${rem.remaining === 1 ? rowWord(part) : unitWord}`;
       const occ = rem.occurrence ? `<span class="pill">${rem.occurrence}. von ${rem.total}</span>` : '';
@@ -944,7 +944,7 @@ function renderKnit(p) {
         <button class="chip ${part.rounds ? 'on' : ''}" data-c="rounds" aria-pressed="${part.rounds}">In Runden</button>
       </div>
       <div class="counter-grid">
-        <div class="counter-col"><div class="counter-main">${counter}</div>${knitPlanHtml(p, part, rem, showAllDone)}${logCard}</div>
+        <div class="counter-col"><div class="counter-main">${counter}</div>${otherHeightAlarm(p, part)}${knitPlanHtml(p, part, rem, showAllDone)}${logCard}</div>
         <div class="counter-side">${remCard}${repeat}</div>
       </div>`;
 
@@ -1020,6 +1020,12 @@ function renderKnit(p) {
       case 'kp-fix': {
         const s = part.steps.find((x) => x.id === b.dataset.step);
         if (s && (await fixTextDialog(p, s))) { await save(p); toast('Korrigiert · die App rechnet jetzt mit deinem Text'); renderCounter(); }
+        break;
+      }
+      case 'kp-copy': {
+        const s = part.steps.find((x) => x.id === b.dataset.step);
+        const n = s ? copyRefSteps(p, part, s) : 0;
+        if (n) { await save(p); toast(`${n} Schritte übernommen`); renderCounter(); }
         break;
       }
       case 'kp-pdf': { const s = part.steps.find((x) => x.id === b.dataset.step); if (s) await showInPdf(s); break; }
@@ -1642,7 +1648,7 @@ function shapingState(p, part) {
   const step = curStepOf(part);
   if (!step) return null;
   if (step.shapeOff) return { step, nr: part.steps.indexOf(step) + 1, off: true };
-  const sh = parseShaping(p, step);
+  const sh = shapingFor(p, part, step);
   if (!sh) return null;
   if (sh.needSize) return { step, nr: part.steps.indexOf(step) + 1, needSize: sh.needSize, sample: sh.sample };
   if (sh.unsure) return { step, nr: part.steps.indexOf(step) + 1, unsure: sh.unsure };
@@ -1669,7 +1675,13 @@ function shapingState(p, part) {
   const afterEv = [];
   if (base !== null) { let n = base; sh.events.forEach((ev) => { n += logDelta(ev); afterEv.push(n); }); }
   if (afterEv.some((n) => n < 0)) afterEv.length = 0;
-  const key = `${stepText(step)}|${p.patternSize ?? ''}`;
+  // Übernommen vom anderen Teil und danach muss alles abgekettet sein (Schulter): Gegenprobe zwingend
+  if (sh.fromRef && sh.mustEnd) {
+    const total = sh.events.reduce((a, ev) => a + logDelta(ev), 0);
+    if (base === null) return { step, nr: idx + 1, unsure: `Die App kann nicht nachprüfen, ob die Angaben vom ${partDat(sh.fromRef)} hier aufgehen, weil die Maschenzahl vorher nicht bekannt ist.` };
+    if (base + total !== 0) return { step, nr: idx + 1, unsure: `Die Angaben vom ${partDat(sh.fromRef)} gehen nicht auf: Auf dieser Seite sind ${base} M, abgekettet würden ${-total} M.` };
+  }
+  const key = `${stepText(step)}|${sh.fromRef ? sh.text : ''}|${p.patternSize ?? ''}`;
   const confirmed = step.shapeOk === key;
   return { step, nr: idx + 1, sh, next, done: doneIdx.size, doneIdx, stale, anchor, afterEv, base: afterEv.length ? base : null, baseInfo, chain, chainOk, key, confirmed, perSide, pass, planned: (i) => anchor + sh.events[i].row - 1 };
 }
@@ -1692,21 +1704,21 @@ function shapeCardHtml(p, part) {
   const rw = rowWord(part);
   if (st.unsure) {
     return `<div class="card shape-card unsure">
-      <div class="rem-head">${icon('list')}<span>Schritt ${st.nr}</span></div>
-      <div class="log-hint warn">⚠ Diesen Schritt kann die App nicht sicher in Reihen aufteilen. ${esc(st.unsure)}</div>
+      <div class="rem-head">${icon('list')}<span>Ab- und Zunahmen</span></div>
+      <div class="log-hint warn">⚠ ${esc(st.unsure)}</div>
       <p class="shape-sub">Bitte nach der Anleitung stricken und mit „Notieren“ beim Zähler selbst eintragen.</p>
     </div>`;
   }
   if (st.off) {
     return `<div class="card shape-card unsure">
-      <div class="rem-head">${icon('list')}<span>Schritt ${st.nr}</span></div>
+      <div class="rem-head">${icon('list')}<span>Ab- und Zunahmen</span></div>
       <p class="shape-sub">Ablauf für diesen Schritt ausgeschaltet. Bitte nach der Anleitung stricken und mit „Notieren“ eintragen.</p>
       <div class="btn-row"><button class="btn small" data-c="shape-on">${icon('list')}<span>Ablauf wieder zeigen</span></button></div>
     </div>`;
   }
   if (st.needSize) {
     return `<div class="card shape-card">
-      <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span></div>
+      <div class="rem-head">${icon('list')}<span>Ab- und Zunahmen</span></div>
       <p class="shape-sub">Die Anleitung nennt hier ${st.needSize} Größen${p.size ? ` (in deinem Projekt steht Größe ${esc(p.size)})` : ''}. Welche strickst du? Die Zahl in Klammern ist die erste Angabe aus diesem Schritt.</p>
       <div class="chips">${Array.from({ length: st.needSize }, (_, k) => `<button class="chip" data-c="shape-size" data-size="${k}">${k + 1}. Größe (${esc(st.sample[k])})</button>`).join('')}</div>
     </div>`;
@@ -1714,18 +1726,20 @@ function shapeCardHtml(p, part) {
   const total = st.sh.events.length;
   if (!st.confirmed) {
     return `<div class="card shape-card unsure">
-      <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span><span class="pill">${total} Einträge</span></div>
+      <div class="rem-head">${icon('list')}<span>Ab- und Zunahmen</span><span class="pill">${total} Einträge</span></div>
       <div class="shape-next">Bitte einmal prüfen</div>
+      ${st.sh.fromRef ? `<p class="shape-sub">Vom ${esc(partDat(st.sh.fromRef))} übernommen${st.sh.perSideRef ? ', nur am äußeren Rand' : ''}${st.sh.mirror ? ', gegengleich' : ''}.</p>` : ''}
       <p class="shape-sub">Vergleiche, ob die App die Anleitung richtig verstanden hat${st.sh.before !== null ? ` (${st.sh.before} → ${st.sh.after} M)` : ''}. Danach kannst du abhaken.</p>
       ${chainHtml(st)}
       <div class="btn-row"><button class="btn primary big" data-c="shape-all">${icon('check')}<span>Prüfen</span></button></div>
     </div>`;
   }
   const sideTag = st.perSide ? ` · ${st.pass}. Seite` : '';
+  const from = st.sh.fromRef ? `<div class="shape-sub">Vom ${esc(partDat(st.sh.fromRef))} übernommen${st.sh.perSideRef ? ', nur am äußeren Rand (Armausschnitt-Seite)' : ''}${st.sh.mirror ? ' · gegengleich' : ''}</div>` : '';
   if (st.next < 0) {
     const endN = st.base !== null ? st.afterEv[st.afterEv.length - 1] : st.sh.after;
     return `<div class="card shape-card">
-      <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}${sideTag}</span><span class="pill">${total}/${total}</span></div>
+      <div class="rem-head">${icon('list')}<span>Ab- und Zunahmen${sideTag}</span><span class="pill">${total}/${total}</span></div>
       <div class="log-hint ok">Alles notiert ✓${endN !== null && endN !== undefined ? ` · jetzt ${endN} M${st.perSide ? ' auf dieser Seite' : ''}` : ''}</div>
       <div class="btn-row"><button class="btn primary" data-c="step-done" data-step="${st.step.id}">${icon('check')}<span>Schritt ${st.nr} erledigt${st.perSide ? ` (${st.pass}. Seite)` : ''}</span></button>
       <button class="btn" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>
@@ -1748,7 +1762,8 @@ function shapeCardHtml(p, part) {
   const nn = needleNow(st);
   const exp = nn && nn.after !== null ? ` · danach ${nn.after} M` : '';
   return `<div class="card shape-card">
-    <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}${sideTag}</span><span class="pill">${st.done}/${total}</span></div>
+    <div class="rem-head">${icon('list')}<span>Ab- und Zunahmen${sideTag}</span><span class="pill">${st.done}/${total}</span></div>
+    ${from}
     ${staleHint}
     ${st.chainOk === false ? chainHtml(st) : ''}
     <div class="shape-next">${rw} ${row}: ${evVerb(ev)}</div>
@@ -2167,17 +2182,80 @@ function heightText(h) {
   return h.total !== null ? `bei ${fmt(h.total)} cm ab Anschlag` : `bei ${fmt(h.cm)} cm`;
 }
 
-// „… wie beim Rückenteil arb.“ → passende Schritte im anderen Teil (gleiche Stelle, z. B. Schulterschräge)
+// Verweis auf ein anderes Teil: „… wie beim Rückenteil arb.“ (eine Stelle) oder
+// „gegengleich zum linken Vorderteil“ (das ganze Teil). Gibt null zurück, wenn kein Verweis da ist.
+// „Linkes Vorderteil“ → „linken Vorderteil“ (für „vom …“, „beim …“, „zum …“)
+const partDat = (name) => String(name).replace(/^(link|recht)e[rs]?\s/i, (m, a) => `${a.toLowerCase()}en `);
+const refText = (x) => ((x.src && x.src.raw) || stepText(x)).trim();
 function refSteps(p, part, s) {
-  const m = stepText(s).match(/\bwie\s+(?:beim|bei\s+dem|am|im)\s+([A-ZÄÖÜa-zäöüß][\wäöüß-]+)/i);
-  if (!m) return null;
-  const key = m[1].toLowerCase().slice(0, 5);
-  const other = p.parts.find((x) => x !== part && x.name.toLowerCase().includes(key));
-  if (!other) return { name: m[1], steps: [] };
+  const r = findRef(stepText(s));
+  if (!r || !r.noun) return null;
+  const noun = r.noun.toLowerCase().slice(0, 6);
+  const adj = r.adj ? r.adj.slice(0, 4) : null;
+  const other = p.parts.find((x) => { const n = x.name.toLowerCase(); return x !== part && n.includes(noun) && (!adj || n.includes(adj)); });
+  const name = other ? other.name : `${r.adj ? `${r.adj} ` : ''}${r.noun}`;
   const place = placeName(s, 0);
-  if (/^Schritt/.test(place)) return { name: other.name, steps: [] };
-  const word = place.toLowerCase().slice(0, 8);
-  return { name: other.name, steps: (other.steps || []).filter((x) => stepText(x).toLowerCase().includes(word)) };
+  const whole = /^Schritt/.test(place);
+  if (!other) return { name, other: null, steps: [], mirror: r.mirror, whole };
+  if (whole) return { name, other, steps: other.steps || [], mirror: r.mirror, whole };
+  // Gleiche Stelle (z. B. „Schulterschräge“); gleiche Texte nur einmal
+  const seen = new Set();
+  const steps = (other.steps || []).filter((x) => {
+    if (placeName(x, 0).toLowerCase() !== place.toLowerCase()) return false;
+    const t = refText(x);
+    if (seen.has(t)) return false;
+    seen.add(t);
+    return true;
+  });
+  return { name, other, steps, mirror: r.mirror, whole };
+}
+
+// Ab-/Zunahmen eines Schritts: aus dem eigenen Text oder, bei „wie beim Rückenteil“, vom anderen Teil übernommen
+function shapingFor(p, part, step) {
+  const own = parseShaping(p, step);
+  if (own) return own;
+  const ref = refSteps(p, part, step);
+  if (!ref || ref.whole || ref.steps.length !== 1) return null;
+  const perSide = isSideStep(part, step);
+  const rt = refShapingText(refText(ref.steps[0]), perSide);
+  const sh = parseShaping(p, { title: '', desc: rt.text });
+  if (!sh) return null;
+  return { ...sh, fromRef: ref.name, perSideRef: perSide, mirror: ref.mirror, mustEnd: rt.mustEnd };
+}
+
+// Ganzes Teil „gegengleich zum …“ / „wie beim …“: dessen Schritte in diesen Fahrplan übernehmen
+function copyRefSteps(p, part, s) {
+  const ref = refSteps(p, part, s);
+  if (!ref || !ref.whole || !ref.steps.length) return 0;
+  const at = part.steps.indexOf(s) + 1;
+  const copies = ref.steps.map((x) => ({
+    id: uid(), title: x.title, desc: x.desc, done: false, reminder: x.reminder ? { ...x.reminder } : null,
+    src: x.src ? { ...x.src } : null, from: { part: ref.name, mirror: ref.mirror },
+  }));
+  part.steps.splice(at, 0, ...copies);
+  s.done = true;
+  return copies.length;
+}
+
+// Höhe im aktuellen Schritt: bis wohin, wie weit noch, Nachmessen
+function kpHeightHtml(p, part, hs) {
+  const to = `Gerade hoch bis ${heightText(hs.place.h).replace(/^bei /, "")}`;
+  const btn = (main) => `<button class="btn ${main ? 'primary' : ''} measure-btn" data-c="measure">${icon('ruler')}<span>${main ? 'Jetzt messen' : 'Neu messen'}</span></button>`;
+  const since = (hn) => (hn.measured ? 'gerade gemessen' : `gemessen, seitdem ${hn.rowsSince} ${rowWord(part, hn.rowsSince !== 1)}`);
+  if (hs.kind === 'ask') return `<div class="kp-line">${icon('ruler')}<span>${to}</span></div><p class="kp-note">Wie hoch ist dein Teil gerade? Dann sagt dir die App, wie weit es noch ist.</p>${btn(true)}`;
+  const now = `<p class="kp-note">Zuletzt etwa ${fmt(hs.est)} cm (${since(hs.hn)})</p>`;
+  if (hs.kind === 'now') return `<div class="kp-alarm">Jetzt ist es so weit: ${heightText(hs.place.h)} erreicht</div>${now}${btn(false)}`;
+  if (hs.kind === 'missed') return `<div class="kp-alarm">Achtung: Die Stelle war schon ${heightText(hs.place.h)}</div>${now}${btn(false)}`;
+  return `<div class="kp-line">${icon('ruler')}<span>${to}</span></div>
+    <div class="kp-dist">Noch etwa ${fmt(hs.left)} cm</div>${now}${btn(hs.due)}`;
+}
+
+// Höhen-Alarm für eine Stelle, die nicht der aktuelle Schritt ist (z. B. verpasst)
+function otherHeightAlarm(p, part) {
+  const hs = heightState(p, part);
+  const cur = curStepOf(part);
+  if (!hs || !hs.place || hs.place.step === cur || !['now', 'missed'].includes(hs.kind)) return '';
+  return heightCardHtml(p, part);
 }
 
 // Text eines Schritts korrigieren (z. B. wenn die PDF falsch gelesen wurde).
@@ -2247,66 +2325,44 @@ function knitPlanHtml(p, part, rem, showAllDone) {
 
   if (cur) {
     const nr = curIdx + 1;
-    const h = stepHeight(p, cur, all);
     const place = placeName(cur, nr);
     const headline = /^Schritt /.test(place) ? cur.title : place;
-    // Braunes Kästchen: Text aus der Anleitung (oder von ihr korrigiert) – damit rechnet die App
+    // 1) Braunes Kästchen: Text aus der Anleitung (bzw. korrigiert); bei Verweisen der Text vom anderen Teil
     const src = cur.src || {};
-    const shown = (src.raw || stepText(cur)).trim();
     const ins = src.ins ? p.instructions.find((x) => x.id === src.ins) : null;
-    const origHead = src.fixed ? 'Von dir korrigiert' : src.raw ? `So steht es in der Anleitung${src.page ? ` · Seite ${src.page}` : ''}` : 'Dein Text zu diesem Schritt';
+    const ref = refSteps(p, part, cur);
+    const refBlock = !ref ? ''
+      : ref.steps.length && !ref.whole ? `<div class="kp-ref-head kp-sub">Beim ${esc(partDat(ref.name))} steht:</div>${ref.steps.map((x) => `<p>${esc(refText(x))}</p>`).join('')}`
+      : ref.whole && ref.steps.length ? `<button type="button" class="btn small kp-copy" data-c="kp-copy" data-step="${cur.id}">${icon('plus')}<span>Die ${ref.steps.length} Schritte vom ${esc(partDat(ref.name))} in den Fahrplan übernehmen${ref.mirror ? ' (gegengleich)' : ''}</span></button>`
+      : `<p class="kp-note">Die Angaben dazu stehen beim ${esc(partDat(ref.name))}${ref.other ? ', dort passt aber kein Schritt' : ' – dieses Teil gibt es im Projekt noch nicht'}. Bitte dort nachsehen.</p>`;
     const origHtml = `<div class="kp-orig">
-      <div class="kp-ref-head">${origHead}</div>
-      <p>${esc(shown)}</p>
+      <div class="kp-ref-head">${src.fixed ? 'Von dir korrigiert' : src.raw ? `Anleitung${src.page ? ` · Seite ${src.page}` : ''}` : 'Dein Text'}</div>
+      <p>${esc(refText(cur))}</p>
       ${src.fixed && src.orig ? `<details class="kp-was"><summary>Vorher gelesen</summary><p>${esc(src.orig)}</p></details>` : ''}
+      ${refBlock}
       <div class="kp-orig-btns"><button type="button" class="btn small" data-c="kp-fix" data-step="${cur.id}">${icon('edit')}<span>Korrigieren</span></button>
         ${ins ? `<button type="button" class="btn small" data-c="kp-pdf" data-step="${cur.id}">${icon('pdf')}<span>In der PDF zeigen</span></button>` : ''}</div>
     </div>`;
-    // Was die App daraus gelesen hat
-    const sh = parseShaping(p, cur);
-    const sz = sizedText(p, stepText(cur));
-    const got = [];
-    if (sz && sz.trim() !== shown) got.push(`Für deine Größe: „${esc(sz.trim())}“`);
-    if (h) got.push(`Höhe: <strong>${heightText(h)}</strong>`);
-    if (sh && sh.needSize) got.push('Mehrere Größen – bitte unten deine Größe wählen');
-    else if (sh && sh.unsure) got.push(`<span class="kp-warn">⚠ Nicht sicher verstanden: ${esc(sh.unsure)}</span>`);
-    else if (sh && sh.events && sh.events.length) {
-      // Gleiche aufeinanderfolgende Einträge zusammenfassen: „4× 1 M abnehmen“
-      const groups = [];
-      sh.events.forEach((ev) => { const t = evVerb(ev); const g = groups[groups.length - 1]; if (g && g.t === t) g.n += 1; else groups.push({ t, n: 1 }); });
-      got.push(`<strong>${groups.map((g) => `${g.n}× ${g.t}`).join(', dann ')}</strong>`);
-      if (sh.before !== null) got.push(`Maschen: <strong>${sh.before} M → ${sh.after === 0 ? 'alle abgekettet' : `${sh.after} M`}</strong>`);
-    }
-    if (!h && !(sh && (sh.events && sh.events.length || sh.unsure || sh.needSize))) got.push('Keine Höhe und keine Ab- oder Zunahmen erkannt');
-    const appHtml = `<div class="kp-app"><div class="kp-ref-head">Das hat die App daraus gelesen</div><ul>${got.map((x) => `<li>${x}</li>`).join('')}</ul></div>`;
-    // Wie weit noch? Höhe (cm) bzw. Erinnerung in Reihen
-    const hc = heightCardHtml(p, part);
-    let dist = '';
-    if (!hc && rem && rem.step === cur && !rem.reached) {
+    // 2) Jetzt stricken: bis wohin (Höhe) und die Ab-/Zunahmen
+    const todo = [];
+    if (cur.from && cur.from.mirror) todo.push(`<div class="kp-line">Gegengleich zum ${esc(partDat(cur.from.part))}: alles am anderen Rand.</div>`);
+    const hs = heightState(p, part);
+    const h = stepHeight(p, cur, all);
+    if (hs && hs.place && hs.place.step === cur) todo.push(kpHeightHtml(p, part, hs));
+    else if (h) todo.push(`<div class="kp-line">${icon('ruler')}<span>Beginnt ${heightText(h)}</span></div>`);
+    if (rem && rem.step === cur && !(hs && hs.place && hs.place.step === cur)) {
       const left = rem.unit === 'cm' ? `${fmt(rem.remaining)} cm` : `${Math.round(rem.remaining)} ${rowWord(part, Math.round(rem.remaining) !== 1)}`;
-      dist = `<div class="kp-dist">Noch ${left}</div>`;
+      todo.push(rem.reached ? '<div class="kp-alarm">Jetzt ist es so weit!</div>' : `<div class="kp-dist">Noch ${left}</div>`);
     }
-    // Verweis auf ein anderes Teil („wie beim Rückenteil“)
-    const ref = refSteps(p, part, cur);
-    let refHtml = '';
-    if (ref) {
-      refHtml = ref.steps.length
-        ? `<div class="kp-orig"><div class="kp-ref-head">Und so steht es beim ${esc(ref.name)}:</div>
-            ${ref.steps.map((x) => `<p>${esc(((x.src && x.src.raw) || stepText(x)).trim())}</p>`).join('')}
-            ${split >= 0 && curIdx > split ? '<p class="kp-ref-note">Hinweis der App: Hier strickst du jede Seite einzeln. Was dort „beidseitig“ heißt, machst du auf jeder Seite nur am äußeren Rand (Armausschnitt-Seite).</p>' : ''}</div>`
-        : `<div class="kp-orig muted">Die genauen Angaben stehen beim ${esc(ref.name)}${p.parts.some((x) => x.name === ref.name) ? ', dort aber in keinem Schritt, der dazu passt' : ''}. Bitte dort in der Anleitung nachsehen.</div>`;
-    }
+    const shape = shapeCardHtml(p, part);
+    if (shape) todo.push(shape);
     const st = shapingState(p, part);
-    const shapeDoneBtn = st && st.confirmed && st.next < 0; // Ablauf-Karte hat schon „Schritt erledigt“
+    const shapeDoneBtn = st && st.confirmed && st.next < 0; // „Schritt erledigt“ steht dann schon beim Ablauf
     html += `<li class="ks kp-current">
       <div class="here">Hier bist du · Schritt ${nr} von ${steps.length}${sideLabel(part, cur)}</div>
       <button type="button" class="kp-title" data-c="kp-view" data-step="${cur.id}">${esc(headline)}</button>
       ${origHtml}
-      ${refHtml}
-      ${appHtml}
-      ${dist}
-      ${hc}
-      ${shapeCardHtml(p, part)}
+      ${todo.length ? `<div class="kp-do"><div class="kp-ref-head">Jetzt stricken</div>${todo.join('')}</div>` : ''}
       ${shapeDoneBtn ? '' : `<button class="btn primary big kp-done" data-c="step-done" data-step="${cur.id}">${icon('check')}<span>Schritt ${nr} erledigt${isSideStep(part, cur) ? ` (${curSide(part)}. Seite)` : ''}</span></button>`}
     </li>`;
     steps.slice(curIdx + 1).forEach((s, k) => { html += row(s, curIdx + 1 + k, 'next'); });

@@ -1,7 +1,7 @@
 // Prüft, ob die App Strick-Anweisungen richtig in einen Ablauf umrechnet.
 // Ausführen im Projektordner:  node tests/ablauf.test.mjs
 // Grundsatz: Lieber „unsicher“ als falsch rechnen. Neue Formulierungen hier ergänzen.
-import { parseShaping, stitchChain, stepHeight } from '../js/shaping.js';
+import { parseShaping, stitchChain, stepHeight, findRef, refShapingText } from '../js/shaping.js';
 import { applySize, detectSizes } from '../js/extract.js';
 
 // [Text, Größe (0 = erste) oder null, erwartet: {before, after, n} | "unsure" | "needSize" | null]
@@ -161,6 +161,38 @@ for (const [t, i, n, exp] of APPLY) { const got = applySize(t, i, n); check(got 
   const only = stitchChain(P, steps.slice(2), 1);
   check(only === null, 'Ohne Schritte davor keine geratene Zahl', null, only);
 }
-const total = CASES.length + SIZES.length + APPLY.length + 16;
+// Schulterschräge am Vorderteil „wie beim Rückenteil“: je Seite nur am äußeren Rand, ohne den Halsausschnitt des Rückenteils.
+// Gegenprobe: Nach der Ausschnittrundung 34 M je Seite, die Schulterschräge muss genau diese 34 M abketten.
+{
+  const P = { patternSize: 1 };
+  const r = refShapingText(LG.schulter, true);
+  const sh = parseShaping(P, { title: '', desc: r.text });
+  const sum = sh && sh.events ? sh.events.reduce((a, ev) => a + ev.count, 0) : null;
+  check(sh && sh.events && sh.events.length === 4 && sum === 34 && r.mustEnd && sh.events.every((ev) => !ev.both && ev.kind === 'kette'),
+    'Schulterschräge wie beim Rückenteil, eine Seite: 8, 8, 9, 9 M abketten = 34 M', 34, sh && sh.events);
+  check(sh && sh.events.map((ev) => ev.row).join() === '1,3,5,7', 'Schulterschräge: in jeder 2. Reihe', '1,3,5,7', sh && sh.events.map((ev) => ev.row).join());
+  const both = refShapingText(LG.schulter, false);
+  check(both.text === LG.schulter && !both.mustEnd, 'Ohne getrennte Seiten bleibt der Text unverändert', LG.schulter, both.text);
+  const steps = [
+    { title: '161 M mit Nd. Nr. 4,5 anschlagen und im Bundmuster str.' },
+    { title: 'Für die Armausschnitte in 35 cm Strukturmuster beids. 1x 8 M abk. = 145 M, dann in jeder 2. R 2x 4 M und 6x 1 M abn. = 117 M.' },
+    { title: 'Für den Halsausschnitt nach 61 cm ab Anschlag die mittleren 31 M abk. und beide Seiten getrennt beenden.' },
+    { title: 'Für die Ausschnittrundung in jeder 2. R 2x 2 und 5x 1 M abn.' },
+    { title: 'Die Schulterschräge in 59 cm Strukturmuster wie beim Rückenteil arb.' },
+  ];
+  const c = stitchChain(P, steps, 4);
+  check(c && c.count === 34, 'Vor der Schulterschräge: 34 M je Seite (weitergerechnet)', 34, c);
+}
+{
+  const a = findRef('Die Schulterschräge in 59 cm Strukturmuster wie beim Rückenteil arb.');
+  check(a && a.noun === 'Rückenteil' && !a.mirror, 'Verweis „wie beim Rückenteil“', 'Rückenteil', a);
+  const b = findRef('Das rechte Vorderteil gegengleich zum linken Vorderteil arbeiten.');
+  check(b && b.noun === 'Vorderteil' && b.adj === 'linken' && b.mirror, 'Verweis „gegengleich zum linken Vorderteil“', 'linken Vorderteil', b);
+  const c = findRef('Die 2. Seite gegengleich beenden.');
+  check(c && c.mirror && !c.noun, '„gegengleich beenden“ ohne Teil', null, c);
+  const d = findRef('Wie das Rückenteil str., für den Halsausschnitt jedoch nach 61 cm die mittleren 31 M abk.');
+  check(d === null, '„Wie das Rückenteil str.“ ist kein Verweis auf einen einzelnen Schritt', null, d);
+}
+const total = CASES.length + SIZES.length + APPLY.length + 16 + 8;
 console.log(bad ? `${bad} von ${total} Prüfungen falsch` : `Alle ${total} Prüfungen richtig`);
 process.exit(bad ? 1 : 0);

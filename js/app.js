@@ -875,7 +875,11 @@ function renderKnit(p) {
     }
 
     const log = sortedLog(p, part);
-    const sc = stitchCount(part);
+    // Nach „beide Seiten getrennt beenden“ stimmt die mitgezählte Maschenzahl (fürs ganze Teil) nicht mehr
+    const split = !!(curStep && isSideStep(part, curStep));
+    const sc = split ? null : stitchCount(part);
+    const show = part.show || {};
+    const showLog = !!show.log;
     const hints = logHints(p, part);
     const ex = expectedStitches(p, part);
     if (sc !== null && ex.after !== null) {
@@ -885,20 +889,23 @@ function renderKnit(p) {
     const logCard = `
       <div class="card log-card">
         <div class="rem-head">${icon('clip')}<span>Protokoll</span>
-          ${sc !== null ? `<button class="stitch-pill" data-c="stitches" aria-label="Maschenzahl ändern">${sc} M</button>` : ''}</div>
+          ${sc !== null ? `<button class="stitch-pill" data-c="stitches" aria-label="Maschenzahl ändern">${sc} M</button>` : ''}
+          <button class="btn small hide-btn" data-c="hide-log">Ausblenden</button></div>
         ${hints.map((h) => `<div class="log-hint ${h.due ? 'due' : ''} ${h.ok ? 'ok' : ''}">${h.txt}</div>`).join('')}
         ${log.length ? `<ul class="log-list">${log.slice(0, 4).map((e) => logItemHtml(p, part, e)).join('')}</ul>`
           : '<p class="muted log-empty">Noch keine Einträge. Tippe auf „Notieren“, wenn du ab- oder zunimmst.</p>'}
         <div class="log-foot">
           ${log.length > 4 ? `<button class="btn small" data-c="log-all">${icon('list')}<span>Alle ${log.length} Einträge</span></button>` : ''}
-          ${sc === null ? `<button class="btn small" data-c="stitches">${icon('plus')}<span>${ex.before !== null ? `Maschenzahl mitzählen (${ex.before} M)` : 'Maschenzahl mitzählen'}</span></button>` : ''}
+          ${sc === null && !split ? `<button class="btn small" data-c="stitches">${icon('plus')}<span>${ex.before !== null ? `Maschenzahl mitzählen (${ex.before} M)` : 'Maschenzahl mitzählen'}</span></button>` : ''}
         </div>
       </div>`;
 
     const rp = part.repeat || { name: 'Wiederholung', current: 0, total: 0 };
+    const showRep = show.rep ?? !!(rp.current || rp.total);
     const repeat = `
       <div class="card repeat-card">
-        <button class="repeat-name" data-c="rep-edit">${icon('repeat')}<span>${esc(rp.name)}</span>${icon('edit', 'faint')}</button>
+        <div class="repeat-head"><button class="repeat-name" data-c="rep-edit">${icon('repeat')}<span>${esc(rp.name)}</span>${icon('edit', 'faint')}</button>
+        <button class="btn small hide-btn" data-c="hide-rep">Ausblenden</button></div>
         <div class="repeat-row">
           <button class="btn round-btn" data-c="rep-minus" aria-label="Eins zurück">${icon('minus')}</button>
           <div class="repeat-val"><strong>${rp.current}</strong>${rp.total ? `<span> von ${rp.total}</span>` : ''}</div>
@@ -944,8 +951,12 @@ function renderKnit(p) {
         <button class="chip ${part.rounds ? 'on' : ''}" data-c="rounds" aria-pressed="${part.rounds}">In Runden</button>
       </div>
       <div class="counter-grid">
-        <div class="counter-col"><div class="counter-main">${counter}</div>${otherHeightAlarm(p, part)}${knitPlanHtml(p, part, rem, showAllDone)}${logCard}</div>
-        <div class="counter-side">${remCard}${repeat}</div>
+        <div class="counter-col"><div class="counter-main">${counter}</div>${otherHeightAlarm(p, part)}${knitPlanHtml(p, part, rem, showAllDone)}${showLog ? logCard : ''}</div>
+        <div class="counter-side">${remCard}${showRep ? repeat : ''}
+          ${!showLog || !showRep ? `<div class="more-tools">
+            ${!showLog ? `<button class="btn small" data-c="show-log">${icon('clip')}<span>Protokoll${log.length ? ` (${log.length})` : ''}</span></button>` : ''}
+            ${!showRep ? `<button class="btn small" data-c="show-rep">${icon('repeat')}<span>Wiederholungszähler</span></button>` : ''}
+          </div>` : ''}</div>
       </div>`;
 
     const inp = cp.querySelector('#cm-input');
@@ -997,6 +1008,12 @@ function renderKnit(p) {
       case 'rep-plus': part.repeat.current += 1; save(p); renderCounter(); break;
       case 'rep-minus': part.repeat.current = Math.max(0, part.repeat.current - 1); save(p); renderCounter(); break;
       case 'rep-edit': await repeatDialog(p, part); renderCounter(); break;
+      case 'show-log': case 'hide-log': case 'show-rep': case 'hide-rep': {
+        const [act, what] = b.dataset.c.split('-');
+        part.show = { ...(part.show || {}), [what]: act === 'show' };
+        save(p); renderCounter();
+        break;
+      }
       case 'log-add': if (await addLogEntry(p, part)) renderCounter(); break;
       case 'tally': await tallyDialog(p, part, () => {}); renderCounter(); break;
       case 'measure': if (await measureDialog(p, part)) changed(); break;
@@ -1182,7 +1199,11 @@ function renderPlan(p) {
 
   const logSectionHtml = () => {
     const log = sortedLog(p, part);
-    const sc = stitchCount(part);
+    // Nach „beide Seiten getrennt beenden“ stimmt die mitgezählte Maschenzahl (fürs ganze Teil) nicht mehr
+    const split = !!(curStep && isSideStep(part, curStep));
+    const sc = split ? null : stitchCount(part);
+    const show = part.show || {};
+    const showLog = !!show.log;
     const after = runningStitches(p, part);
     return `<section class="log-section">
       <div class="plan-head">
@@ -2244,7 +2265,7 @@ function kpHeightHtml(p, part, hs) {
   const since = (hn) => (hn.measured ? 'gerade gemessen' : `gemessen, seitdem ${hn.rowsSince} ${rowWord(part, hn.rowsSince !== 1)}`);
   if (hs.kind === 'ask') return `<div class="kp-line">${icon('ruler')}<span>${to}</span></div><p class="kp-note">Wie hoch ist dein Teil gerade? Dann sagt dir die App, wie weit es noch ist.</p>${btn(true)}`;
   const now = `<p class="kp-note">Zuletzt etwa ${fmt(hs.est)} cm (${since(hs.hn)})</p>`;
-  if (hs.kind === 'now') return `<div class="kp-alarm">Jetzt ist es so weit: ${heightText(hs.place.h)} erreicht</div>${now}${btn(false)}`;
+  if (hs.kind === 'now') return `<div class="kp-alarm">Jetzt ist es so weit: ${heightText(hs.place.h).replace(/^bei /, '')} erreicht</div>${now}${btn(false)}`;
   if (hs.kind === 'missed') return `<div class="kp-alarm">Achtung: Die Stelle war schon ${heightText(hs.place.h)}</div>${now}${btn(false)}`;
   return `<div class="kp-line">${icon('ruler')}<span>${to}</span></div>
     <div class="kp-dist">Noch etwa ${fmt(hs.left)} cm</div>${now}${btn(hs.due)}`;

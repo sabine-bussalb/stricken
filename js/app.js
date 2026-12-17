@@ -972,7 +972,7 @@ function renderKnit(p) {
     }
   };
 
-  const heightKey = () => { const h = heightState(p, part); return h && ['near', 'now', 'missed'].includes(h.kind) ? `${h.kind}:${h.place.step.id}` : null; };
+  const heightKey = () => { const h = heightState(p, part); return h && ['near', 'now', 'missed'].includes(h.kind) && !heightReached(p, part, h) ? `${h.kind}:${h.place.step.id}` : null; };
   let lastHeight = heightKey();
   const changed = () => {
     if (p.status === 'geplant') p.status = 'aktiv';
@@ -2258,6 +2258,14 @@ function copyRefSteps(p, part, s) {
   return copies.length;
 }
 
+// Ist die Höhe des aktuellen Schritts schon erledigt? Ja, sobald die Ab-/Zunahmen geprüft sind
+// und die Höhe erreicht ist – dann kein Alarm mehr, auch wenn sie später höher misst.
+function heightReached(p, part, hs) {
+  if (!hs || !hs.place || hs.place.step !== curStepOf(part) || !['now', 'missed'].includes(hs.kind)) return false;
+  const st = shapingState(p, part);
+  return !!(st && st.confirmed);
+}
+
 // Höhe im aktuellen Schritt: bis wohin, wie weit noch, Nachmessen
 function kpHeightHtml(p, part, hs) {
   const to = `Gerade hoch bis ${heightText(hs.place.h).replace(/^bei /, "")}`;
@@ -2265,6 +2273,7 @@ function kpHeightHtml(p, part, hs) {
   const since = (hn) => (hn.measured ? 'gerade gemessen' : `gemessen, seitdem ${hn.rowsSince} ${rowWord(part, hn.rowsSince !== 1)}`);
   if (hs.kind === 'ask') return `<div class="kp-line">${icon('ruler')}<span>${to}</span></div><p class="kp-note">Wie hoch ist dein Teil gerade? Dann sagt dir die App, wie weit es noch ist.</p>${btn(true)}`;
   const now = `<p class="kp-note">Zuletzt etwa ${fmt(hs.est)} cm (${since(hs.hn)})</p>`;
+  if (heightReached(p, part, hs)) return `<div class="log-hint ok">✓ ${heightText(hs.place.h).replace(/^bei /, '')} erreicht</div>`;
   if (hs.kind === 'now') return `<div class="kp-alarm">Jetzt ist es so weit: ${heightText(hs.place.h).replace(/^bei /, '')} erreicht</div>${now}${btn(false)}`;
   if (hs.kind === 'missed') return `<div class="kp-alarm">Achtung: Die Stelle war schon ${heightText(hs.place.h)}</div>${now}${btn(false)}`;
   return `<div class="kp-line">${icon('ruler')}<span>${to}</span></div>

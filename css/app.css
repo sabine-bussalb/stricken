@@ -761,3 +761,8 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
   .viewer-toolbar { flex-wrap: wrap; justify-content: space-around; row-gap: 2px; }
   .zlabel.zoomed { padding: 0 8px; }
 }
+
+/* Fahrplan: großer Knopf „Weiterstricken“ */
+.plan-go { width: 100%; margin: 0 0 18px; min-height: 72px; justify-content: center; }
+.plan-go > span { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; }
+.plan-go small { font-size: 14px; font-weight: 600; opacity: .9; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

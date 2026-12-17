@@ -1008,7 +1008,7 @@ function renderKnit(p) {
 
   renderCounter();
   if (S.scrollTo) {
-    const target = cp.querySelector(S.scrollTo);
+    const target = cp.querySelector(S.scrollTo) || cp.querySelector('.counter-main');
     S.scrollTo = null;
     if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
   }
@@ -1087,7 +1087,11 @@ function renderPlan(p) {
     left.innerHTML = `
       <div class="chips part-chips">${p.parts.map((x) => `<button class="chip ${x.id === part.id ? 'on' : ''}" data-part="${x.id}">${esc(x.name)}</button>`).join('')}
         <button class="chip" data-a="part-new">${icon('plus')} Teil</button></div>
-      ${(() => { const n = tallyTotal(tallyOf(part)); return `<button class="btn big tally-btn plan-tally" data-a="tally">${icon('tally')}<span>Maschen zählen${n ? ` · ${n} M` : ''}</span></button>`; })()}
+      ${(() => {
+        const cur = part.steps.find((x) => !x.done);
+        const sub = cur ? `Schritt ${part.steps.indexOf(cur) + 1}: ${esc(placeName(cur, part.steps.indexOf(cur) + 1))}` : '';
+        return `<button class="btn primary big plan-go" data-a="knit-go">${icon('next')}<span>Weiterstricken${sub ? `<small>${sub}</small>` : ''}</span></button>`;
+      })()}
       <div class="plan-head">
         <h2>Fahrplan · ${esc(part.name)}</h2>
         <span class="pill">${done}/${steps.length}</span>
@@ -1105,7 +1109,6 @@ function renderPlan(p) {
             ${stitchChipHtml(p, part, s)}
             ${heightChipHtml(heights[i], s, orderWarn[i])}
             ${cls === 'current' ? shapeChipHtml(p, part) : ''}
-            ${cls === 'current' && !sorting ? `<button type="button" class="btn step-done-btn" data-toggle="${s.id}">${icon('check')}<span>Schritt erledigt</span></button>` : ''}
           </div>
           ${sorting
             ? `<div class="sort-btns"><button class="icon-btn" data-smove="${s.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Nach oben">${icon('up')}</button>
@@ -1136,7 +1139,6 @@ function renderPlan(p) {
       </div>
       ${log.length ? `<ul class="log-list full">${log.map((e) => logItemHtml(p, part, e, sc !== null ? after[e.id] : undefined)).join('')}</ul>`
         : `<p class="muted">Noch keine Einträge für „${esc(part.name)}“. Im Bildschirm „Stricken“ tippst du dafür auf „Notieren“.</p>`}
-      <div class="plan-add"><button class="btn big" data-a="log-add">${icon('clip')}<span>Eintrag hinzufügen</span></button></div>
     </section>`;
   };
 
@@ -1218,7 +1220,7 @@ function renderPlan(p) {
         }
         return renderLeft();
       }
-      if (r === 'ablauf') return shapeAllDialog(p, part, true, renderLeft);
+      if (r === 'ablauf') { S.scrollTo = '.shape-card'; return go(`#/projekt/${p.id}`); }
       if (r === 'pdf') {
         const ins = p.instructions.find((x) => x.id === s.src.ins);
         p.view = p.view || { sel: {} }; p.view.sel = p.view.sel || {};
@@ -1262,6 +1264,7 @@ function renderPlan(p) {
       case 'log-add': if (await addLogEntry(p, part)) renderLeft(); break;
       case 'stitches': if (await stitchDialog(p, part)) renderLeft(); break;
       case 'tally': await tallyDialog(p, part); renderLeft(); break;
+      case 'knit-go': S.scrollTo = '.shape-card'; go(`#/projekt/${p.id}`); break;
       case 'step-add': {
         const s = { id: uid(), title: '', desc: '', done: false, reminder: null };
         const r = await stepDialog(p, part, s, true);
@@ -1702,8 +1705,8 @@ function shapeChipHtml(p, part) {
   if (st.chainOk === false) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">⚠ <span>Ablauf passt nicht zum Schritt davor – bitte prüfen</span></button>`;
   if (!st.confirmed) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: bitte einmal prüfen</span></button>`;
   const side = st.perSide ? ` · ${st.pass}. Seite` : '';
-  const txt = st.perSide && st.pass === 1 && st.next < 0 ? 'Ablauf: 1. Seite fertig – jetzt 2. Seite starten' : `Ablauf: ${st.done}/${total} notiert${side}`;
-  return `<button type="button" class="rem-chip shape-chip" data-shape="1">${icon('list')}<span>${txt}</span></button>`;
+  const txt = st.perSide && st.pass === 1 && st.next < 0 ? 'Ablauf: 1. Seite fertig – weiter mit der 2. Seite' : `Ablauf: ${st.done} von ${total} Reihen erledigt${side}`;
+  return `<span class="rem-chip">${icon('list')}<span>${txt}</span></span>`;
 }
 
 // Höhe, bei der ein Schritt beginnt – immer ab Anschlag, damit man Höhen vergleichen kann
@@ -2456,7 +2459,7 @@ function stepViewDialog(p, part, s) {
       ${info.length ? `<ul class="sv-info">${info.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}
       ${orig ? `<details class="share-help"><summary>Originaltext aus der Anleitung (alle Größen)</summary><p>${esc(orig)}</p></details>` : ''}
       ${ins || hasAblauf ? `<div class="stack sv-btns">
-        ${hasAblauf ? `<button type="button" class="btn big" data-v="ablauf">${icon('list')}<span>Ablauf Reihe für Reihe</span></button>` : ''}
+        ${hasAblauf ? `<button type="button" class="btn big" data-v="ablauf">${icon('next')}<span>Weiterstricken (Ablauf)</span></button>` : ''}
         ${ins ? `<button type="button" class="btn big" data-v="pdf">${icon('pdf')}<span>In der PDF zeigen${src.page ? ` (Seite ${src.page})` : ''}</span></button>` : ''}
       </div>` : ''}`,
     actions: [

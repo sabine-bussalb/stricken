@@ -1612,13 +1612,15 @@ function shapeCardHtml(p, part) {
     else if (diff > 0) status = `Noch ${diff} ${rowWord(part, diff !== 1)} bis dahin`;
     else { status = `War in ${rw} ${row} dran`; due = true; }
   }
-  const exp = st.afterEv.length ? ` · danach ${st.afterEv[st.next]} M` : '';
+  const nn = needleNow(st);
+  const exp = nn && nn.after !== null ? ` · danach ${nn.after} M` : '';
   return `<div class="card shape-card">
     <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span><span class="pill">${st.done}/${total}</span></div>
     ${staleHint}
     ${st.chainOk === false ? chainHtml(st) : ''}
     <div class="shape-next">${rw} ${row}: ${evVerb(ev)}</div>
     <div class="shape-sub">${ev.kind === 'kette' ? `am Anfang der ${rw}` : 'laut Anleitung'}${exp}</div>
+    ${nn ? `<div class="needle-line">Auf der Nadel jetzt: <strong>${nn.now} M</strong></div>` : ''}
     ${status ? `<div class="log-hint ${due ? 'due' : ''}">${status}</div>` : ''}
     ${ev.both && ev.kind !== 'kette' ? sidesHtml(st, ev) : `<div class="btn-row"><button class="btn primary big" data-c="shape-log">${icon('check')}<span>Erledigt</span></button>
       <button class="btn big" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>`}
@@ -1729,6 +1731,28 @@ async function shapeUnmark(p, part, stepId, i) {
   await save(p);
 }
 
+// Maschen, die laut Ablauf jetzt auf der Nadel sein müssen (vorher − alles Abgehakte)
+function needleNow(st) {
+  if (!st || !st.sh || st.sh.before === null) return null;
+  let n = st.sh.before;
+  st.sh.events.forEach((ev, i) => { if (st.doneIdx.has(i)) n += logDelta(ev); });
+  const ev = st.next >= 0 ? st.sh.events[st.next] : null;
+  let after = ev ? n + logDelta(ev) : null;
+  // Beidseitig: schon angetippte Seite zählt bereits mit
+  if (ev && ev.both && ev.kind !== 'kette') {
+    const sd = sidesOf(st);
+    const one = logDelta({ kind: ev.kind, count: ev.count, both: false });
+    n += one * ((sd.L ? 1 : 0) + (sd.R ? 1 : 0));
+  }
+  return { now: n, after, row: ev ? st.planned(st.next) : null };
+}
+function needleHtml(st, part) {
+  const nn = needleNow(st);
+  if (!nn) return '';
+  return `<div class="needle-box"><div class="needle-label">Auf der Nadel</div><div class="needle-now">${nn.now} M</div>
+    ${nn.after !== null ? `<div class="needle-next">nach ${rowWord(part)} ${nn.row}: <strong>${nn.after === 0 ? 'alle abgekettet' : `${nn.after} M`}</strong></div>` : '<div class="needle-next">Ablauf fertig ✓</div>'}</div>`;
+}
+
 function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
   const st0 = shapingState(p, part);
   if (!st0 || st0.needSize || st0.unsure || st0.off) return;
@@ -1774,6 +1798,7 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
       ${checking
         ? '<p class="shape-tip">' + icon('check') + '<span>Vergleiche die Zahlen mit deiner Anleitung. Stimmt alles, tippe auf „Stimmt“. Danach kannst du die Zeilen abhaken.</span></p>'
         : '<p class="shape-tip">' + icon('check') + '<span>Tippe auf eine Zeile, wenn du sie gestrickt hast. Sie wird grün. Nochmal tippen macht es rückgängig. Beim beidseitigen Ab- oder Zunehmen tippst du in der aktuellen Zeile „Links“ und „Rechts“ einzeln an.</span></p>'}
+      ${checking ? '' : `<div id="shape-now">${needleHtml(st0, part)}</div>`}
       <ul class="shape-list" id="shape-list">${listHtml()}</ul>
       <p class="muted">Abketten geht nur am Reihenanfang, deshalb kommt bei „beidseitig abketten“ erst die eine Seite und in der nächsten Reihe die andere. Beim beidseitigen Ab- oder Zunehmen sind beide Ränder in derselben Reihe.</p>`,
     actions: checking
@@ -1788,6 +1813,7 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
         if (sbtn && !checking) {
           await toggleSide(p, part, sbtn.dataset.sside);
           el.querySelector('#shape-list').innerHTML = listHtml();
+          { const box = el.querySelector('#shape-now'); if (box) box.innerHTML = needleHtml(shapingState(p, part), part); }
           onChange();
           return;
         }
@@ -1797,6 +1823,7 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
         if (b.classList.contains('done')) await shapeUnmark(p, part, step.id, i);
         else { const msg = await shapeMark(p, part, i); if (msg) toast(msg); }
         el.querySelector('#shape-list').innerHTML = listHtml();
+        { const box = el.querySelector('#shape-now'); if (box) box.innerHTML = needleHtml(shapingState(p, part), part); }
         onChange();
       });
     },

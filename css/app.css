@@ -719,3 +719,12 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .sv-warn { flex: none; }
 .sv-btns { margin-top: 6px; }
 .step-main { -webkit-tap-highlight-color: rgba(155, 31, 71, .08); }
+
+/* Maschen auf der Nadel (Ablauf) */
+.needle-box { text-align: center; padding: 12px 14px; margin: 0 0 12px; border-radius: var(--radius-s); background: var(--accent); color: #fff; }
+.needle-label { font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; opacity: .85; }
+.needle-now { font-size: 48px; font-weight: 900; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.needle-next { font-size: 16px; opacity: .95; }
+.needle-line { margin-top: 8px; padding: 8px 12px; border-radius: var(--radius-s); background: var(--accent-light); color: var(--accent-dark); font-size: 17px; }
+.needle-line strong { font-size: 22px; }
+#shape-now { position: sticky; top: -8px; z-index: 2; padding-top: 8px; background: var(--bg); }

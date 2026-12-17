@@ -1791,7 +1791,7 @@ function shapeCardHtml(p, part) {
     <div class="shape-sub">${ev.kind === 'kette' ? `am Anfang der ${rw}` : 'laut Anleitung'}${exp}</div>
     ${nn ? `<div class="needle-line">Auf der Nadel jetzt: <strong>${nn.now} M</strong></div>` : ''}
     ${status ? `<div class="log-hint ${due ? 'due' : ''}">${status}</div>` : ''}
-    ${ev.both && ev.kind !== 'kette' ? sidesHtml(st, ev) : `<div class="btn-row"><button class="btn primary big" data-c="shape-log">${icon('check')}<span>Erledigt</span></button>
+    ${ev.both && ev.kind !== 'kette' ? sidesHtml(st, ev) : `<div class="btn-row"><button class="btn primary big" data-c="shape-log">${icon('check')}<span>${evText(ev)}</span></button>
       <button class="btn big" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>`}
   </div>`;
 }
@@ -1980,7 +1980,7 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
       ? [{ label: 'Stimmt nicht', kind: 'danger-text left', value: 'off' }, { label: 'Später', value: null }, { label: st0.chainOk === false ? 'Stimmt trotzdem' : 'Stimmt ✓', kind: 'primary', value: 'ok' }]
       : fromPlan
         ? [{ label: 'Schließen', value: null }, { label: 'Zum Zähler', kind: 'primary', value: 'knit' }]
-        : [{ label: 'Schließen', kind: 'primary', value: null }],
+        : [{ label: 'Ganzen Schritt abschließen', kind: 'danger-text left', value: 'stepdone' }, { label: 'Schließen', kind: 'primary', value: null }],
     onMount: (el, close) => {
       const refresh = () => {
         const st = shapingState(p, part);
@@ -2017,6 +2017,12 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
       toast('Geprüft ✓ Jetzt kannst du abhaken.');
       onChange();
       if (fromPlan) { S.scrollTo = '.shape-card'; go(`#/projekt/${p.id}`); }
+    } else if (r === 'stepdone') {
+      const open = (st0.sh.events.length || 0) - (st0.done || 0);
+      if (open > 0 && !(await confirmBox('Ganzen Schritt abschließen?', `Im Ablauf ${open === 1 ? 'ist noch 1 Eintrag' : `sind noch ${open} Einträge`} offen. Trotzdem den ganzen Schritt als erledigt abhaken?`, 'Abschließen', true))) return;
+      toast(setStepDone(part, step, true));
+      await save(p);
+      onChange();
     } else if (r === 'off') {
       step.shapeOff = true;
       await save(p);
@@ -2387,7 +2393,9 @@ function knitPlanHtml(p, part, rem, showAllDone) {
     const shape = shapeCardHtml(p, part);
     if (shape) todo.push(shape);
     const st = shapingState(p, part);
-    const shapeDoneBtn = st && st.confirmed && st.next < 0; // „Schritt erledigt“ steht dann schon beim Ablauf
+    // „Schritt erledigt“ nur, wenn es keinen Ablauf zum Abhaken gibt. Mit Ablauf: einzelne Abnahmen abhaken,
+    // am Ende erscheint der Knopf im Ablauf selbst; ganzen Schritt vorher abschließen geht im Fenster „Ablauf“.
+    const shapeDoneBtn = !!(st && !st.unsure && !st.off);
     html += `<li class="ks kp-current">
       <div class="here">Hier bist du · Schritt ${nr} von ${steps.length}${sideLabel(part, cur)}</div>
       <button type="button" class="kp-title" data-c="kp-view" data-step="${cur.id}">${esc(headline)}</button>

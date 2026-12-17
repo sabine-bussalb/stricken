@@ -2274,7 +2274,7 @@ function kpHeightHtml(p, part, hs) {
   if (hs.kind === 'ask') return `<div class="kp-line">${icon('ruler')}<span>${to}</span></div><p class="kp-note">Wie hoch ist dein Teil gerade? Dann sagt dir die App, wie weit es noch ist.</p>${btn(true)}`;
   const now = `<p class="kp-note">Zuletzt etwa ${fmt(hs.est)} cm (${since(hs.hn)})</p>`;
   if (heightReached(p, part, hs)) return `<div class="log-hint ok">✓ ${heightText(hs.place.h).replace(/^bei /, '')} erreicht</div>`;
-  if (hs.kind === 'now') return `<div class="kp-alarm">Jetzt ist es so weit: ${heightText(hs.place.h).replace(/^bei /, '')} erreicht</div>${now}${btn(false)}`;
+  if (hs.kind === 'now') return `<div class="kp-alarm">${heightText(hs.place.h).replace(/^bei /, '')} erreicht – jetzt ${esc(hs.place.name)} beginnen</div>${now}${btn(false)}`;
   if (hs.kind === 'missed') return `<div class="kp-alarm">Achtung: Die Stelle war schon ${heightText(hs.place.h)}</div>${now}${btn(false)}`;
   return `<div class="kp-line">${icon('ruler')}<span>${to}</span></div>
     <div class="kp-dist">Noch etwa ${fmt(hs.left)} cm</div>${now}${btn(hs.due)}`;
@@ -2382,7 +2382,7 @@ function knitPlanHtml(p, part, rem, showAllDone) {
     else if (h) todo.push(`<div class="kp-line">${icon('ruler')}<span>Beginnt ${heightText(h)}</span></div>`);
     if (rem && rem.step === cur && !(hs && hs.place && hs.place.step === cur)) {
       const left = rem.unit === 'cm' ? `${fmt(rem.remaining)} cm` : `${Math.round(rem.remaining)} ${rowWord(part, Math.round(rem.remaining) !== 1)}`;
-      todo.push(rem.reached ? '<div class="kp-alarm">Jetzt ist es so weit!</div>' : `<div class="kp-dist">Noch ${left}</div>`);
+      todo.push(rem.reached ? `<div class="kp-alarm">Jetzt ${esc(/^Schritt /.test(place) ? `Schritt ${nr}` : place)} beginnen</div>` : `<div class="kp-dist">Noch ${left}</div>`);
     }
     const shape = shapeCardHtml(p, part);
     if (shape) todo.push(shape);

@@ -128,6 +128,39 @@ for (const [t, i, n, exp] of APPLY) { const got = applySize(t, i, n); check(got 
   const noRib = stepHeight(P, { title: LG.schulter }, []);
   check(noRib.total === null && noRib.cm === 59, 'Ohne Bündchen-Angabe keine geratene Gesamthöhe', '59 / null', noRib);
 }
-const total = CASES.length + SIZES.length + APPLY.length + 11;
+
+// Vorderteil 52/54: nach dem Halsausschnitt 43 M je Seite, Ausschnittrundung → 34 M (= Schulter 2x 8 + 2x 9)
+{
+  const P = { patternSize: 1 };
+  const steps = [
+    { title: '149 (161 - 173) M mit Nd. Nr. 4,5 anschlagen und im Bundmuster str.' },
+    { title: LG.arm },
+    { title: 'Für den Halsausschnitt nach 60 (61 - 63) cm ab Anschlag die mittleren 31 M abk. und beide Seiten getrennt beenden.' },
+    { title: 'Für die Ausschnittrundung in jeder 2. R 2x 2 und 5x 1 M abn.' },
+  ];
+  const c = stitchChain(P, steps, 3);
+  check(c && c.count === 43 && c.how === 'seite', 'Nach dem Halsausschnitt 43 M je Seite', 43, c);
+  const r = parseShaping(P, steps[3]);
+  const end = c.count + r.events.reduce((a, ev) => a + (ev.kind === 'ab' ? -ev.count : 0), 0);
+  check(end === 34, 'Nach der Ausschnittrundung 34 M je Seite', 34, end);
+  const odd = stitchChain(P, [{ title: '116 M anschlagen' }, { title: 'die mittleren 31 M abk. und beide Seiten getrennt beenden.' }], 2);
+  check(odd === null, 'Ungerade Restmaschen → keine geratene Zahl', null, odd);
+}
+
+// Wie in der App der Nutzerin: Halsausschnitt-Schritt beginnt mit „Wie das Rückenteil str.“
+{
+  const P = { patternSize: 1 };
+  const steps = [
+    { title: '161 M mit Nd. Nr. 4,5 anschlagen und im Bundmuster str.' },
+    { title: 'Für die Armausschnitte in 35 cm Strukturmuster beids. 1x 8 M abk. = 145 M, dann in jeder 2. R 2x 4 M und 6x 1 M abn. = 117 M.' },
+    { title: 'Wie das Rückenteil str., für den Halsausschnitt jedoch nach 61 cm ab Anschlag die mittleren 31 M abk. und beide Seiten getrennt beenden.' },
+    { title: 'Für die Ausschnittrundung in jeder 2. R 2x 2 und 5x 1 M abn.' },
+  ];
+  const c = stitchChain(P, steps, 3);
+  check(c && c.count === 43, '„Wie das Rückenteil …“ mit bekannter Zahl davor → 43 M je Seite', 43, c);
+  const only = stitchChain(P, steps.slice(2), 1);
+  check(only === null, 'Ohne Schritte davor keine geratene Zahl', null, only);
+}
+const total = CASES.length + SIZES.length + APPLY.length + 16;
 console.log(bad ? `${bad} von ${total} Prüfungen falsch` : `Alle ${total} Prüfungen richtig`);
 process.exit(bad ? 1 : 0);

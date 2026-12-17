@@ -1532,15 +1532,19 @@ function shapingState(p, part) {
   const first = done.filter((e) => e.row != null).sort((a, b) => a.ev - b.ev)[0];
   const anchor = first ? first.row - sh.events[first.ev].row + 1 : (part.rows || 0) + 1;
   // erwartete Maschenzahl nach jedem Ereignis
-  const afterEv = [];
-  if (sh.before !== null) { let n = sh.before; sh.events.forEach((ev) => { n += logDelta(ev); afterEv.push(n); }); }
   // Gegenprobe mit den Schritten davor und einmalige Bestätigung durch die Strickerin
   const idx = part.steps.indexOf(step);
   const chain = stitchChain(p, part.steps, idx);
   const chainOk = chain && sh.before !== null ? chain.count === sh.before : null;
+  // Ausgangszahl: aus der Anleitung („= … M“) oder, falls dort keine steht, vom Schritt davor weitergerechnet
+  const base = sh.before !== null ? sh.before : chain ? chain.count : null;
+  const baseInfo = sh.before === null && chain ? (chain.how === 'seite' ? 'je Seite, gerechnet' : 'gerechnet') : '';
+  const afterEv = [];
+  if (base !== null) { let n = base; sh.events.forEach((ev) => { n += logDelta(ev); afterEv.push(n); }); }
+  if (afterEv.some((n) => n < 0)) afterEv.length = 0;
   const key = `${stepText(step)}|${p.patternSize ?? ''}`;
   const confirmed = step.shapeOk === key;
-  return { step, nr: idx + 1, sh, next, done: doneIdx.size, doneIdx, stale, anchor, afterEv, chain, chainOk, key, confirmed, planned: (i) => anchor + sh.events[i].row - 1 };
+  return { step, nr: idx + 1, sh, next, done: doneIdx.size, doneIdx, stale, anchor, afterEv, base: afterEv.length ? base : null, baseInfo, chain, chainOk, key, confirmed, planned: (i) => anchor + sh.events[i].row - 1 };
 }
 
 const evText = (ev) => `${ev.both ? 'beidseitig ' : ''}${ev.count} M ${LOG_VERB[ev.kind]}`;
@@ -1690,17 +1694,19 @@ function stitchChipHtml(p, part, s) {
   if (!sh || !sh.events || !sh.events.length) return '';
   let { before, after } = sh;
   let calc = false;
+  let calcSide = false;
   if (before === null) {
     // Kein „= … M“ im Text: von der Maschenzahl nach dem Schritt davor weiterrechnen
     const ch = stitchChain(p, part.steps, part.steps.indexOf(s));
     if (!ch) return '';
     before = ch.count;
+    calcSide = ch.how === 'seite';
     after = before + sh.events.reduce((a, ev) => a + logDelta(ev), 0);
     if (after < 0) return '';
     calc = true;
   }
   const end = after === 0 ? 'alle abgekettet' : `${after} M`;
-  return `<span class="rem-chip stitch-chip">${icon('tally')}<span>${before} M → ${end}${calc ? ' (gerechnet)' : ''}</span></span>`;
+  return `<span class="rem-chip stitch-chip">${icon('tally')}<span>${before} M → ${end}${calc ? (calcSide ? ' je Seite (gerechnet)' : ' (gerechnet)') : ''}</span></span>`;
 }
 
 // Ein Ereignis des Ablaufs abhaken: wird sofort ins Protokoll eingetragen (ohne Fenster)
@@ -1733,8 +1739,8 @@ async function shapeUnmark(p, part, stepId, i) {
 
 // Maschen, die laut Ablauf jetzt auf der Nadel sein müssen (vorher − alles Abgehakte)
 function needleNow(st) {
-  if (!st || !st.sh || st.sh.before === null) return null;
-  let n = st.sh.before;
+  if (!st || !st.sh || st.base === null || st.base === undefined) return null;
+  let n = st.base;
   st.sh.events.forEach((ev, i) => { if (st.doneIdx.has(i)) n += logDelta(ev); });
   const ev = st.next >= 0 ? st.sh.events[st.next] : null;
   let after = ev ? n + logDelta(ev) : null;
@@ -1749,7 +1755,7 @@ function needleNow(st) {
 function needleHtml(st, part) {
   const nn = needleNow(st);
   if (!nn) return '';
-  return `<div class="needle-box"><div class="needle-label">Auf der Nadel</div><div class="needle-now">${nn.now} M</div>
+  return `<div class="needle-box"><div class="needle-label">Auf der Nadel${st.baseInfo ? ` (${st.baseInfo})` : ''}</div><div class="needle-now">${nn.now} M</div>
     ${nn.after !== null ? `<div class="needle-next">nach ${rowWord(part)} ${nn.row}: <strong>${nn.after === 0 ? 'alle abgekettet' : `${nn.after} M`}</strong></div>` : '<div class="needle-next">Ablauf fertig ✓</div>'}</div>`;
 }
 
@@ -1791,7 +1797,7 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
     body: `
       ${original ? `<div class="cmp"><div class="cmp-label">So steht es in der Anleitung${src.page ? ` (Seite ${src.page})` : ''}</div><div class="cmp-text">${esc(original)}</div></div>` : ''}
       <div class="cmp app"><div class="cmp-label">So hat die App es ${original ? 'für deine Größe ' : ''}verstanden</div><div class="cmp-text">${esc(st0.sh.text.trim())}</div>
-        ${st0.sh.before !== null ? `<div class="cmp-nums"><strong>${st0.sh.before} M</strong> vorher → <strong>${st0.sh.after} M</strong> nachher · ${st0.sh.events.length} Einträge</div>` : ''}</div>
+        ${st0.base !== null ? `<div class="cmp-nums"><strong>${st0.base} M</strong> vorher → <strong>${st0.afterEv[st0.afterEv.length - 1]} M</strong> nachher${st0.baseInfo ? ` (${st0.baseInfo})` : ''} · ${st0.sh.events.length} Einträge</div>` : ''}</div>
       ${sizeLine}
       ${chainHtml(st0)}
       ${ins ? `<div class="btn-row"><button type="button" class="btn" data-pdf="1">${icon('pdf')}<span>In der PDF zeigen${src.page ? ` (Seite ${src.page})` : ''}</span></button></div>` : ''}

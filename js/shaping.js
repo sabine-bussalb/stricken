@@ -208,6 +208,14 @@ export function stitchChain(p, steps, i) {
     const st = steps[j];
     const t = sizedText(p, stepText(st));
     if (t === null) { cur = null; continue; }
+    // „die mittleren 31 M abk. und beide Seiten getrennt beenden“ → Maschen je Seite.
+    // Steht davor „Wie das Rückenteil str.“, gilt die bisher bekannte Zahl aus den Schritten davor weiter.
+    const mid = t.match(/mittleren\s+(\d+)\s*M(?:aschen)?\b[^.]*?abk/i);
+    if (mid && /getrennt|beide\s+seiten|jede\s+seite/i.test(t)) {
+      const rest = cur ? cur.count - +mid[1] : NaN;
+      cur = rest > 0 && rest % 2 === 0 ? { count: rest / 2, nr: j + 1, how: 'seite' } : null;
+      continue;
+    }
     if (/\bwie (?:das|beim|den|die|der)\s/i.test(t)) cur = null; // „Wie das Rückenteil str.“
     const sh = parseShaping(p, st);
     if (sh && sh.unsure) { cur = null; continue; }

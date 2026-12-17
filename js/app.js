@@ -977,6 +977,7 @@ function renderKnit(p) {
       }
       case 'side': await toggleSide(p, part, b.dataset.side); renderCounter(); break;
       case 'shape-all': shapeAllDialog(p, part, false, renderCounter); break;
+      case 'shape-pass2': { const st = shapingState(p, part); if (st && st.perSide) { st.step.pass = 2; st.step.sides = null; await save(p); toast('Zweite Seite: Ablauf startet neu'); renderCounter(); } break; }
       case 'shape-on': { const st = (part.steps || []).find((x) => !x.done); if (st) { st.shapeOff = false; save(p); renderCounter(); } break; }
       case 'shape-size': p.patternSize = +b.dataset.size; save(p); toast(`${p.patternSize + 1}. Größe gewählt. Gilt für alle Schritte dieses Projekts.`); renderCounter(); break;
       case 'log-all': go(`#/projekt/${p.id}/fahrplan`); break;
@@ -1522,8 +1523,13 @@ function shapingState(p, part) {
   if (sh.needSize) return { step, nr: part.steps.indexOf(step) + 1, needSize: sh.needSize, sample: sh.sample };
   if (sh.unsure) return { step, nr: part.steps.indexOf(step) + 1, unsure: sh.unsure };
   if (!sh.events.length) return null;
-  // Nur Einträge zählen, die genau zum Ablauf passen (Art, Anzahl, beidseitig)
-  const mine = logOf(part).filter((e) => e.stepId === step.id);
+  const idx = part.steps.indexOf(step);
+  const chain = stitchChain(p, part.steps, idx);
+  // Nach „beide Seiten getrennt beenden“ wird der Ablauf je Seite gestrickt: erst Seite 1, dann Seite 2
+  const perSide = !!(chain && chain.how === 'seite');
+  const pass = perSide && step.pass === 2 ? 2 : 1;
+  // Nur Einträge dieser Seite zählen, die genau zum Ablauf passen (Art, Anzahl, beidseitig)
+  const mine = logOf(part).filter((e) => e.stepId === step.id && (e.pass || 1) === pass);
   const fits = (e) => { const ev = sh.events[e.ev]; return ev && e.kind === ev.kind && e.count === ev.count && !!e.both === !!ev.both; };
   const done = mine.filter(fits);
   const stale = mine.length - done.length;
@@ -1531,10 +1537,7 @@ function shapingState(p, part) {
   const next = sh.events.findIndex((_, i) => !doneIdx.has(i));
   const first = done.filter((e) => e.row != null).sort((a, b) => a.ev - b.ev)[0];
   const anchor = first ? first.row - sh.events[first.ev].row + 1 : (part.rows || 0) + 1;
-  // erwartete Maschenzahl nach jedem Ereignis
   // Gegenprobe mit den Schritten davor und einmalige Bestätigung durch die Strickerin
-  const idx = part.steps.indexOf(step);
-  const chain = stitchChain(p, part.steps, idx);
   const chainOk = chain && sh.before !== null ? chain.count === sh.before : null;
   // Ausgangszahl: aus der Anleitung („= … M“) oder, falls dort keine steht, vom Schritt davor weitergerechnet
   const base = sh.before !== null ? sh.before : chain ? chain.count : null;
@@ -1544,7 +1547,7 @@ function shapingState(p, part) {
   if (afterEv.some((n) => n < 0)) afterEv.length = 0;
   const key = `${stepText(step)}|${p.patternSize ?? ''}`;
   const confirmed = step.shapeOk === key;
-  return { step, nr: idx + 1, sh, next, done: doneIdx.size, doneIdx, stale, anchor, afterEv, base: afterEv.length ? base : null, baseInfo, chain, chainOk, key, confirmed, planned: (i) => anchor + sh.events[i].row - 1 };
+  return { step, nr: idx + 1, sh, next, done: doneIdx.size, doneIdx, stale, anchor, afterEv, base: afterEv.length ? base : null, baseInfo, chain, chainOk, key, confirmed, perSide, pass, planned: (i) => anchor + sh.events[i].row - 1 };
 }
 
 const evText = (ev) => `${ev.both ? 'beidseitig ' : ''}${ev.count} M ${LOG_VERB[ev.kind]}`;
@@ -1594,9 +1597,20 @@ function shapeCardHtml(p, part) {
       <div class="btn-row"><button class="btn primary big" data-c="shape-all">${icon('check')}<span>Prüfen</span></button></div>
     </div>`;
   }
+  const sideTag = st.perSide ? ` · ${st.pass}. Seite` : '';
+  if (st.next < 0 && st.perSide && st.pass === 1) {
+    return `<div class="card shape-card">
+      <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}${sideTag}</span><span class="pill">${total}/${total}</span></div>
+      <div class="log-hint ok">Erste Seite fertig ✓${st.base !== null ? ` · ${st.afterEv[st.afterEv.length - 1]} M` : ''}</div>
+      <p class="shape-sub">Jetzt kommt die zweite Seite des Halsausschnitts${st.base !== null ? `, wieder mit ${st.base} M` : ''}.</p>
+      <div class="btn-row"><button class="btn primary big" data-c="shape-pass2">${icon('repeat')}<span>Zweite Seite starten</span></button>
+      <button class="btn big" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>
+    </div>`;
+  }
   if (st.next < 0) {
     return `<div class="card shape-card">
-      <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span><span class="pill">${total}/${total}</span></div>
+      <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}${sideTag}</span><span class="pill">${total}/${total}</span></div>
+      ${st.perSide ? '<div class="log-hint ok">Beide Seiten fertig ✓</div>' : ''}
       <div class="log-hint ok">Alles notiert ✓${st.sh.after !== null ? ` · laut Anleitung jetzt ${st.sh.after} M` : ''}</div>
       <div class="btn-row"><button class="btn primary" data-c="step-done" data-step="${st.step.id}">${icon('check')}<span>Schritt ${st.nr} erledigt</span></button>
       <button class="btn" data-c="shape-all">${icon('list')}<span>Ablauf</span></button></div>
@@ -1619,7 +1633,7 @@ function shapeCardHtml(p, part) {
   const nn = needleNow(st);
   const exp = nn && nn.after !== null ? ` · danach ${nn.after} M` : '';
   return `<div class="card shape-card">
-    <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}</span><span class="pill">${st.done}/${total}</span></div>
+    <div class="rem-head">${icon('list')}<span>Ablauf · Schritt ${st.nr}${sideTag}</span><span class="pill">${st.done}/${total}</span></div>
     ${staleHint}
     ${st.chainOk === false ? chainHtml(st) : ''}
     <div class="shape-next">${rw} ${row}: ${evVerb(ev)}</div>
@@ -1632,7 +1646,7 @@ function shapeCardHtml(p, part) {
 }
 
 // Beidseitig ab-/zunehmen: jede Seite einzeln antippen. Stand bleibt am Schritt gespeichert.
-const sidesOf = (st) => (st.step.sides && st.step.sides.ev === st.next ? st.step.sides : { ev: st.next, L: false, R: false });
+const sidesOf = (st) => (st.step.sides && st.step.sides.ev === st.next && (st.step.sides.pass || 1) === (st.pass || 1) ? st.step.sides : { ev: st.next, L: false, R: false, pass: st.pass || 1 });
 // Eine Seite an- oder abhaken (Karte und Ablauf-Liste). Beide Seiten → Eintrag wie „Erledigt“.
 async function toggleSide(p, part, side) {
   const st = shapingState(p, part);
@@ -1669,7 +1683,9 @@ function shapeChipHtml(p, part) {
   const total = st.sh.events.length;
   if (st.chainOk === false) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">⚠ <span>Ablauf passt nicht zum Schritt davor – bitte prüfen</span></button>`;
   if (!st.confirmed) return `<button type="button" class="rem-chip warn-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: bitte einmal prüfen</span></button>`;
-  return `<button type="button" class="rem-chip shape-chip" data-shape="1">${icon('list')}<span>Ablauf: ${st.done}/${total} notiert</span></button>`;
+  const side = st.perSide ? ` · ${st.pass}. Seite` : '';
+  const txt = st.perSide && st.pass === 1 && st.next < 0 ? 'Ablauf: 1. Seite fertig – jetzt 2. Seite starten' : `Ablauf: ${st.done}/${total} notiert${side}`;
+  return `<button type="button" class="rem-chip shape-chip" data-shape="1">${icon('list')}<span>${txt}</span></button>`;
 }
 
 // Höhe, bei der ein Schritt beginnt – immer ab Anschlag, damit man Höhen vergleichen kann
@@ -1726,14 +1742,15 @@ async function shapeMark(p, part, i) {
   logOf(part).push({
     id: uid(), kind: ev.kind, count: ev.count, both: ev.both, note: '', at: Date.now(),
     row, cm: c === null ? null : Math.round(c * 10) / 10, stepId: st.step.id, ev: i,
+    ...(st.perSide ? { pass: st.pass, note: `${st.pass}. Seite` } : {}),
   });
   await save(p);
   return `${rowWord(part)} ${row}: ${evText(ev)} ✓${took ? ` · Maschenzahl ${st.sh.before} M übernommen` : ''}`;
 }
 
 // Haken wieder entfernen
-async function shapeUnmark(p, part, stepId, i) {
-  part.log = logOf(part).filter((e) => !(e.stepId === stepId && e.ev === i));
+async function shapeUnmark(p, part, stepId, i, pass = 1) {
+  part.log = logOf(part).filter((e) => !(e.stepId === stepId && e.ev === i && (e.pass || 1) === pass));
   await save(p);
 }
 
@@ -1755,8 +1772,11 @@ function needleNow(st) {
 function needleHtml(st, part) {
   const nn = needleNow(st);
   if (!nn) return '';
-  return `<div class="needle-box"><div class="needle-label">Auf der Nadel${st.baseInfo ? ` (${st.baseInfo})` : ''}</div><div class="needle-now">${nn.now} M</div>
-    ${nn.after !== null ? `<div class="needle-next">nach ${rowWord(part)} ${nn.row}: <strong>${nn.after === 0 ? 'alle abgekettet' : `${nn.after} M`}</strong></div>` : '<div class="needle-next">Ablauf fertig ✓</div>'}</div>`;
+  const lbl = st.perSide ? `${st.pass}. Seite${st.sh.before === null ? ', gerechnet' : ''}` : st.baseInfo;
+  return `<div class="needle-box"><div class="needle-label">Auf der Nadel${lbl ? ` (${lbl})` : ''}</div><div class="needle-now">${nn.now} M</div>
+    ${nn.after !== null ? `<div class="needle-next">nach ${rowWord(part)} ${nn.row}: <strong>${nn.after === 0 ? 'alle abgekettet' : `${nn.after} M`}</strong></div>`
+      : st.perSide && st.pass === 1 ? `<div class="needle-next">Erste Seite fertig ✓</div><button type="button" class="btn light pass2-btn" data-pass2="1">${icon('repeat')}<span>Zweite Seite starten</span></button>`
+      : `<div class="needle-next">${st.perSide ? 'Beide Seiten fertig ✓' : 'Ablauf fertig ✓'}</div>`}</div>`;
 }
 
 function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
@@ -1792,7 +1812,7 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
   const sizeLine = p.patternSize !== null && p.patternSize !== undefined && original && original !== st0.sh.text
     ? `<p class="muted">Gewählte Größe: ${p.patternSize + 1}. Angabe in der Anleitung${p.size ? ` (Projekt: Größe ${esc(p.size)})` : ''}</p>` : '';
   modal({
-    title: `${checking ? 'Prüfen' : 'Ablauf'} · Schritt ${st0.nr}`,
+    title: `${checking ? 'Prüfen' : 'Ablauf'} · Schritt ${st0.nr}${st0.perSide && !checking ? ` · ${st0.pass}. Seite` : ''}`,
     wide: true,
     body: `
       ${original ? `<div class="cmp"><div class="cmp-label">So steht es in der Anleitung${src.page ? ` (Seite ${src.page})` : ''}</div><div class="cmp-text">${esc(original)}</div></div>` : ''}
@@ -1813,7 +1833,21 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
         ? [{ label: 'Schließen', value: null }, { label: 'Zum Zähler', kind: 'primary', value: 'knit' }]
         : [{ label: 'Schließen', kind: 'primary', value: null }],
     onMount: (el, close) => {
-      el.addEventListener('click', (e) => { if (e.target.closest('[data-pdf]')) close('pdf'); });
+      const refresh = () => {
+        const st = shapingState(p, part);
+        el.querySelector('#shape-list').innerHTML = listHtml();
+        const box = el.querySelector('#shape-now'); if (box) box.innerHTML = needleHtml(st, part);
+        if (st && st.perSide) el.querySelector('.modal-head h2').textContent = `Ablauf · Schritt ${st.nr} · ${st.pass}. Seite`;
+      };
+      el.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-pdf]')) return close('pdf');
+        if (e.target.closest('[data-pass2]')) {
+          step.pass = 2; step.sides = null;
+          await save(p);
+          toast('Zweite Seite: Ablauf startet neu');
+          refresh(); onChange();
+        }
+      });
       el.querySelector('#shape-list').addEventListener('click', async (e) => {
         const sbtn = e.target.closest('[data-sside]');
         if (sbtn && !checking) {
@@ -1826,7 +1860,7 @@ function shapeAllDialog(p, part, fromPlan = false, onChange = () => {}) {
         const b = e.target.closest('[data-ev]');
         if (!b || checking) return;
         const i = +b.dataset.ev;
-        if (b.classList.contains('done')) await shapeUnmark(p, part, step.id, i);
+        if (b.classList.contains('done')) await shapeUnmark(p, part, step.id, i, (shapingState(p, part) || {}).pass || 1);
         else { const msg = await shapeMark(p, part, i); if (msg) toast(msg); }
         el.querySelector('#shape-list').innerHTML = listHtml();
         { const box = el.querySelector('#shape-now'); if (box) box.innerHTML = needleHtml(shapingState(p, part), part); }

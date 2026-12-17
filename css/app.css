@@ -728,3 +728,5 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .needle-line { margin-top: 8px; padding: 8px 12px; border-radius: var(--radius-s); background: var(--accent-light); color: var(--accent-dark); font-size: 17px; }
 .needle-line strong { font-size: 22px; }
 #shape-now { position: sticky; top: -8px; z-index: 2; padding-top: 8px; background: var(--bg); }
+
+.pass2-btn { margin-top: 10px; min-height: 52px; font-size: 18px; }

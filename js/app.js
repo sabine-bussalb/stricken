@@ -918,7 +918,7 @@ function renderKnit(p) {
         <button class="chip ${part.rounds ? 'on' : ''}" data-c="rounds" aria-pressed="${part.rounds}">In Runden</button>
       </div>
       <div class="counter-grid">
-        <div class="counter-col"><div class="counter-main">${counter}</div>${shapeCardHtml(p, part)}${logCard}</div>
+        <div class="counter-col"><div class="counter-main">${counter}</div>${heightCardHtml(p, part)}${shapeCardHtml(p, part)}${logCard}</div>
         <div class="counter-side">${remCard}${stepCard}${repeat}</div>
       </div>`;
 
@@ -935,13 +935,17 @@ function renderKnit(p) {
     }
   };
 
+  const heightKey = () => { const h = heightState(p, part); return h && ['near', 'now', 'missed'].includes(h.kind) ? `${h.kind}:${h.place.step.id}` : null; };
+  let lastHeight = heightKey();
   const changed = () => {
     if (p.status === 'geplant') p.status = 'aktiv';
     save(p);
     const rem = nextReminder(p, part);
     const k = reachedKey(rem);
-    if (k && k !== lastKey) chime();
+    const hk = heightKey();
+    if ((k && k !== lastKey) || (hk && hk !== lastHeight)) chime();
     lastKey = k;
+    lastHeight = hk;
     renderCounter();
   };
 
@@ -969,6 +973,12 @@ function renderKnit(p) {
       case 'rep-edit': await repeatDialog(p, part); renderCounter(); break;
       case 'log-add': if (await addLogEntry(p, part)) renderCounter(); break;
       case 'tally': await tallyDialog(p, part, () => {}); renderCounter(); break;
+      case 'measure': if (await measureDialog(p, part)) changed(); break;
+      case 'hc-done': {
+        const s = part.steps.find((x) => x.id === b.dataset.step);
+        if (s) { s.done = true; await save(p); toast(`„${placeName(s, part.steps.indexOf(s) + 1)}“ erledigt ✓`); lastHeight = heightKey(); renderCounter(); }
+        break;
+      }
       case 'shape-log': {
         const st = shapingState(p, part);
         const msg = st && st.next >= 0 ? await shapeMark(p, part, st.next) : null;
@@ -1698,8 +1708,7 @@ function heightChipHtml(h, s, warn) {
   } else if (h.from === 'muster') {
     txt = `bei ${fmt(h.cm)} cm ${esc(h.muster)} <small>– plus Höhe des Bündchens!</small>`;
   } else return '';
-  const remBtn = !s.done && h.total !== null && !s.reminder
-    ? `<button type="button" class="height-remind" data-remind="${s.id}" data-cm="${h.total}">${icon('bell')}<span>Erinnern</span></button>` : '';
+  const remBtn = '';
   const w = warn ? `<span class="rem-chip warn-chip">⚠ <span>Beginnt tiefer (${fmt(h.total)} cm) als Schritt ${warn.nr} (${fmt(warn.total)} cm) davor – Reihenfolge prüfen!</span></span>` : '';
   return `<span class="rem-chip height-chip">${icon('ruler')}<span>${txt}</span>${remBtn}</span>${w}`;
 }
@@ -1948,6 +1957,153 @@ async function stitchDialog(p, part) {
   part.stitchStart = r === 'clear' ? null : r.v;
   await save(p);
   return true;
+}
+
+// =====================================================================
+// NACHMESSEN & VORWARNUNG
+// Die Strickerin misst ab und zu die Höhe (ab Anschlag). Die App vergleicht mit den
+// Höhen im Fahrplan und warnt rechtzeitig – auch ohne dass jede Reihe gezählt wird.
+// Gespeichert pro Teil: part.measure = { cm, at, rowsAt }
+// =====================================================================
+const WARN_CM = 2;          // so viele cm vorher kommt die Vorwarnung
+const REMEASURE_ROWS = 10;  // nach so vielen Reihen bittet die App ums Nachmessen
+
+// Kurzer Name für einen Schritt: „Schulterschräge“, „Halsausschnitt“ …
+function placeName(s, nr) {
+  const t = stepText(s);
+  const m = t.match(/\bfür\s+(?:die|den|das)\s+([A-ZÄÖÜ][\wäöüß-]+)/i) || t.match(/\b(Halsausschnitt|Armausschnitte?|Schulterschräge|Armkugel|Ärmelschräge|Ausschnittrundung|Seitenschlitze?|Taschen?)\b/i);
+  if (m) return m[1].replace(/^\w/, (c) => c.toUpperCase());
+  return `Schritt ${nr}`;
+}
+
+// Offene Stellen dieses Teils mit Höhe ab Anschlag
+function heightPlaces(p, part) {
+  const all = p.parts.flatMap((x) => x.steps || []);
+  return (part.steps || []).map((s, i) => ({ s, nr: i + 1, h: stepHeight(p, s, all) }))
+    .filter((x) => !x.s.done && x.h && x.h.total !== null)
+    .map((x) => ({ step: x.s, nr: x.nr, cm: x.h.total, name: placeName(x.s, x.nr) }));
+}
+
+// Geschätzte Höhe jetzt: letzte Messung + seitdem gezählte Reihen
+function heightNow(p, part) {
+  if (part.mode === 'cm' && part.cm > 0) return { cm: part.cm, rowsSince: 0, measured: true };
+  const m = part.measure;
+  if (!m || !(m.cm > 0)) return null;
+  const rowsSince = Math.max(0, (part.rows || 0) - (m.rowsAt || 0));
+  const rpc = rowsPerCm(p);
+  return { cm: m.cm + (rpc ? rowsSince / rpc : 0), rowsSince, measured: rowsSince === 0, at: m.at };
+}
+
+// Zustand der Karte: 'ask' (noch nie gemessen), 'missed', 'now', 'near', 'far', 'done'
+function heightState(p, part) {
+  const places = heightPlaces(p, part);
+  if (!places.length) return null;
+  const hn = heightNow(p, part);
+  if (!hn) return { kind: 'ask', places };
+  const est = hn.cm;
+  const missed = places.filter((x) => est > x.cm + 0.5).sort((a, b) => a.cm - b.cm)[0];
+  const ahead = places.filter((x) => est <= x.cm + 0.5).sort((a, b) => a.cm - b.cm)[0];
+  const due = part.mode !== 'cm' && (hn.rowsSince >= REMEASURE_ROWS || (hn.at && Date.now() - hn.at > 24 * 3600e3));
+  if (missed) return { kind: 'missed', place: missed, est, hn, due };
+  if (!ahead) return { kind: 'done', est, hn, due };
+  const left = Math.round((ahead.cm - est) * 10) / 10;
+  return { kind: left <= 0.3 ? 'now' : left <= WARN_CM ? 'near' : 'far', place: ahead, left, est, hn, due };
+}
+
+function heightCardHtml(p, part) {
+  const st = heightState(p, part);
+  if (!st) return '';
+  const measureBtn = (big) => `<button class="btn ${big ? 'primary big' : ''} measure-btn" data-c="measure">${icon('ruler')}<span>${big ? 'Jetzt messen' : 'Neu messen'}</span></button>`;
+  const since = (hn) => (hn.measured ? 'gerade gemessen' : `gemessen, seitdem ${hn.rowsSince} ${rowWord(part, hn.rowsSince !== 1)}`);
+  const where = (x) => `${esc(x.name)} <span class="hc-cm">bei ${fmt(x.cm)} cm</span>`;
+  if (st.kind === 'ask') {
+    const x = st.places.slice().sort((a, b) => a.cm - b.cm)[0];
+    return `<div class="card height-card">
+      <div class="rem-head">${icon('ruler')}<span>Nachmessen</span></div>
+      <p class="hc-text">Wie hoch ist dein Teil gerade? Dann sagt dir die App rechtzeitig Bescheid.</p>
+      <p class="hc-next">Nächste Stelle: <strong>${where(x)}</strong></p>
+      ${measureBtn(true)}
+    </div>`;
+  }
+  const est = `<div class="hc-now">Etwa <strong>${fmt(st.est)} cm</strong> <small>(${since(st.hn)})</small></div>`;
+  if (st.kind === 'missed') {
+    return `<div class="card height-card alarm">
+      <div class="rem-head">${icon('bell')}<span>Achtung</span></div>
+      <p class="hc-big">Bei ${fmt(st.place.cm)} cm war dran: <strong>${esc(st.place.name)}</strong></p>
+      ${est}
+      <p class="hc-text">Hast du daran gedacht?</p>
+      <div class="btn-row two"><button class="btn light big" data-c="hc-done" data-step="${st.place.step.id}">${icon('check')}<span>Ja, gemacht</span></button>${measureBtn(false)}</div>
+    </div>`;
+  }
+  if (st.kind === 'now' || st.kind === 'near') {
+    return `<div class="card height-card alarm">
+      <div class="rem-head">${icon('bell')}<span>${st.kind === 'now' ? 'Jetzt ist es so weit!' : 'Gleich ist es so weit!'}</span></div>
+      <p class="hc-big">${st.kind === 'now' ? `Jetzt dran: <strong>${esc(st.place.name)}</strong>` : `Noch etwa <strong>${fmt(st.left)} cm</strong>`}</p>
+      ${st.kind === 'near' ? `<p class="hc-next">Dann kommt: <strong>${where(st.place)}</strong></p>` : ''}
+      ${est}
+      <p class="hc-text">Bitte jetzt öfter nachmessen.</p>
+      ${measureBtn(false)}
+    </div>`;
+  }
+  if (st.kind === 'done') {
+    return `<div class="card height-card">
+      <div class="rem-head">${icon('ruler')}<span>Nachmessen</span></div>
+      ${est}<p class="hc-text">Keine weitere Höhenangabe mehr in diesem Teil.</p>${measureBtn(false)}
+    </div>`;
+  }
+  return `<div class="card height-card ${st.due ? 'due' : ''}">
+    <div class="rem-head">${icon('ruler')}<span>${st.due ? 'Bitte mal wieder nachmessen' : 'Nächste Stelle'}</span></div>
+    <p class="hc-big">Noch etwa <strong>${fmt(st.left)} cm</strong></p>
+    <p class="hc-next">Dann kommt: <strong>${where(st.place)}</strong></p>
+    ${est}
+    ${measureBtn(st.due)}
+  </div>`;
+}
+
+// Großes, einfaches Fenster zum Eintragen der gemessenen Höhe
+function measureDialog(p, part) {
+  const hn = heightNow(p, part);
+  let v = hn ? Math.round(hn.cm * 2) / 2 : 0;
+  const show = (el) => { el.querySelector('#ms-in').value = v ? fmt(v) : ''; };
+  return modal({
+    title: 'Nachmessen',
+    body: `
+      <div class="ms-help">${icon('ruler')}<p>Leg das Teil flach hin. Miss <strong>ganz unten am Anschlag</strong> (mit Bündchen) bis <strong>zur Nadel</strong>, an der Seite.</p></div>
+      <div class="ms-row">
+        <button type="button" class="btn round-btn" data-m="-0.5" aria-label="0,5 cm weniger">${icon('minus')}</button>
+        <label class="ms-val"><input type="text" inputmode="decimal" id="ms-in" placeholder="0" aria-label="Höhe in cm"><span>cm</span></label>
+        <button type="button" class="btn round-btn primary" data-m="0.5" aria-label="0,5 cm mehr">${icon('plus')}</button>
+      </div>`,
+    actions: [
+      { label: 'Abbrechen', value: null },
+      {
+        label: 'Speichern', kind: 'primary big',
+        handler: (el) => {
+          const n = num(el.querySelector('#ms-in').value);
+          if (!(n > 0 && n < 300)) { toast('Bitte gib die gemessene Höhe in cm ein.'); return false; }
+          return Math.round(n * 10) / 10;
+        },
+      },
+    ],
+    onMount: (el) => {
+      show(el);
+      el.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-m]');
+        if (!b) return;
+        v = Math.max(0, Math.round(((num(el.querySelector('#ms-in').value) || 0) + Number(b.dataset.m)) * 10) / 10);
+        show(el);
+      });
+      const i = el.querySelector('#ms-in');
+      i.addEventListener('focus', () => i.select());
+    },
+  }).then(async (cm) => {
+    if (!cm) return false;
+    part.measure = { cm, at: Date.now(), rowsAt: part.rows || 0 };
+    if (part.mode === 'cm') part.cm = cm;
+    await save(p);
+    toast(`${fmt(cm)} cm gespeichert`);
+    return true;
+  });
 }
 
 // =====================================================================

@@ -730,3 +730,26 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 #shape-now { position: sticky; top: -8px; z-index: 2; padding-top: 8px; background: var(--bg); }
 
 .pass2-btn { margin-top: 10px; min-height: 52px; font-size: 18px; }
+
+/* ---------- Nachmessen & Vorwarnung ---------- */
+.height-card { padding: 14px 16px; }
+.height-card .hc-big { font-size: 22px; font-weight: 700; margin: 8px 0 4px; line-height: 1.35; }
+.height-card .hc-cm { white-space: nowrap; }
+.height-card .hc-now { font-size: 16px; color: var(--muted); margin-bottom: 8px; }
+.height-card .hc-now small { font-size: 14px; }
+.height-card .hc-text { margin: 8px 0 10px; font-size: 17px; }
+.height-card .measure-btn { width: 100%; }
+.height-card.due { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-light); }
+.height-card.alarm { background: var(--accent); border-color: var(--accent); color: #fff; animation: pulse 1.2s ease-out 2; }
+.height-card.alarm .rem-head, .height-card.alarm .rem-head .ic, .height-card.alarm .hc-now { color: rgba(255, 255, 255, .9); }
+.height-card.alarm .measure-btn { background: rgba(255, 255, 255, .15); border-color: rgba(255, 255, 255, .6); color: #fff; }
+.height-card.alarm .btn-row.two { margin-top: 4px; }
+.ms-help { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius-s); background: var(--accent-light); color: var(--accent-dark); font-size: 17px; }
+.ms-help .ic { flex: none; color: var(--accent); width: 28px; height: 28px; }
+.ms-help p { margin: 0; }
+.ms-row { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 20px 0 6px; }
+.ms-val { display: flex; align-items: baseline; gap: 6px; }
+.ms-val input { width: 150px; font-size: 52px; font-weight: 900; text-align: center; padding: 6px; }
+.ms-val span { font-size: 26px; font-weight: 800; color: var(--muted); }
+.height-card .hc-next { font-size: 18px; margin: 0 0 6px; }
+.height-card.alarm .hc-next { color: #fff; }

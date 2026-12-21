@@ -4,7 +4,7 @@ import { keepAwake } from './wakelock.js';
 import { Viewer, forgetPdf, getDoc } from './viewer.js';
 import { pdfLines, textLines, suggestSteps, stepFromText, detectSizes, stepForSize } from './extract.js';
 import { buildBackup, readBackup, restoreBackup } from './backup.js';
-import { parseShaping, stepText, logDelta, stitchChain, stepHeight, findRef, refShapingText } from './shaping.js';
+import { parseShaping, stepText, logDelta, stitchChain, stepHeight, findRef, refShapingText, sizedText } from './shaping.js';
 import {
   uid, esc, num, fmt, fmtDate, clamp, cmFromRows, rowsFromCm, rowsPerCm, reminderLabel, nextReminder,
   stepProgress, storeFile, fileUrl, deleteFile, pickFiles, shrinkImage, modal, confirmBox, promptBox,
@@ -1043,6 +1043,18 @@ function renderKnit(p) {
         const s = part.steps.find((x) => x.id === b.dataset.step);
         const n = s ? copyRefSteps(p, part, s) : 0;
         if (n) { await save(p); toast(`${n} Schritte übernommen`); renderCounter(); }
+        break;
+      }
+      case 'kp-restore': {
+        const s = part.steps.find((x) => x.id === b.dataset.step);
+        if (s && s.src && s.src.orig) {
+          const t = s.src.orig;
+          s.src = { ...s.src, raw: t, fixed: false, orig: null };
+          s.title = stepFromText(t).title || t;
+          s.desc = t;
+          s.shapeOk = null;
+          await save(p); toast('Alter Text wiederhergestellt'); renderCounter();
+        }
         break;
       }
       case 'kp-pdf': { const s = part.steps.find((x) => x.id === b.dataset.step); if (s) await showInPdf(s); break; }
@@ -2373,13 +2385,17 @@ function knitPlanHtml(p, part, rem, showAllDone) {
     const origHtml = `<div class="kp-orig">
       <div class="kp-ref-head">${src.fixed ? 'Von dir korrigiert' : src.raw ? `Anleitung${src.page ? ` · Seite ${src.page}` : ''}` : 'Dein Text'}</div>
       <p>${esc(refText(cur))}</p>
-      ${src.fixed && src.orig ? `<details class="kp-was"><summary>Vorher gelesen</summary><p>${esc(src.orig)}</p></details>` : ''}
+      ${src.fixed && src.orig ? `<details class="kp-was"><summary>Vorher gelesen</summary><p>${esc(src.orig)}</p>
+        <button type="button" class="btn small" data-c="kp-restore" data-step="${cur.id}">${icon('reset')}<span>Wieder den alten Text nehmen</span></button></details>` : ''}
       ${refBlock}
       <div class="kp-orig-btns"><button type="button" class="btn small" data-c="kp-fix" data-step="${cur.id}">${icon('edit')}<span>Korrigieren</span></button>
         ${ins ? `<button type="button" class="btn small" data-c="kp-pdf" data-step="${cur.id}">${icon('pdf')}<span>In der PDF zeigen</span></button>` : ''}</div>
     </div>`;
     // 2) Jetzt stricken: bis wohin (Höhe) und die Ab-/Zunahmen
     const todo = [];
+    const mine = (t) => { const x = sizedText(p, t); return x && x.trim() !== t.trim() ? x.trim() : null; };
+    const forSize = mine(refText(cur)) || (ref && !ref.whole && ref.steps.length === 1 ? mine(refText(ref.steps[0])) : null);
+    if (forSize) todo.push(`<div class="kp-size">Für deine Größe (${(p.patternSize ?? 0) + 1}.): „${esc(forSize)}“</div>`);
     if (cur.from && cur.from.mirror) todo.push(`<div class="kp-line">Gegengleich zum ${esc(partDat(cur.from.part))}: alles am anderen Rand.</div>`);
     const hs = heightState(p, part);
     const h = stepHeight(p, cur, all);

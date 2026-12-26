@@ -1793,13 +1793,34 @@ function shapeCardHtml(p, part) {
   }
   const nn = needleNow(st);
   const exp = nn && nn.after !== null ? ` · danach ${nn.after} M` : '';
+  // Abstand zur vorigen Zu-/Abnahme in Worten, damit man ohne Reihenzähler weiß, wann es dran ist.
+  // Ändert sich der Abstand (z. B. von jeder 8. auf jede 6. Reihe), deutlich darauf hinweisen.
+  const evs = st.sh.events;
+  const prev = st.next > 0 ? evs[st.next - 1] : null;
+  const prev2 = st.next > 1 ? evs[st.next - 2] : null;
+  const noun = { zu: 'Zunahme', ab: 'Abnahme', kette: 'Abketten' }[ev.kind];
+  const rwP = rowWord(part, true);
+  let gapHtml = '';
+  let changeHtml = '';
+  if (prev) {
+    const gap = ev.row - prev.row;
+    gapHtml = gap <= 1 ? `<div class="shape-gap">In der nächsten ${rw}</div>`
+      : `<div class="shape-gap">Nach dem letzten Abhaken: <strong>${gap - 1} ${gap - 1 === 1 ? rw : rwP} ohne ${noun}</strong>, dann in der <strong>${gap}. ${rw}</strong></div>`;
+    const pairs = (a, b) => a.kind === 'kette' && b.kind === 'kette' && !a.both; // beidseitiges Abketten wechselt immer ab
+    if (prev2 && !pairs(prev, ev) && prev.kind === ev.kind && prev2.kind === ev.kind) {
+      const before = prev.row - prev2.row;
+      if (before !== gap) changeHtml = `<div class="log-hint warn shape-change">⚠ Achtung, der Abstand ändert sich: ab jetzt in jeder ${gap}. ${rw} (bisher jede ${before}.)</div>`;
+    }
+  }
   return `<div class="card shape-card">
     <div class="rem-head">${icon('list')}<span>Ab- und Zunahmen${sideTag}</span><span class="pill">${st.done}/${total}</span></div>
     ${from}
     ${staleHint}
     ${st.chainOk === false ? chainHtml(st) : ''}
-    <div class="shape-next">${rw} ${row}: ${evVerb(ev)}</div>
-    <div class="shape-sub">${ev.kind === 'kette' ? `am Anfang der ${rw}` : 'laut Anleitung'}${exp}</div>
+    ${changeHtml}
+    <div class="shape-next">${evVerb(ev).replace(/^./, (c) => c.toUpperCase())}</div>
+    ${gapHtml}
+    <div class="shape-sub">${rw} ${row} ab Beginn dieses Schritts${ev.kind === 'kette' ? ` · am Anfang der ${rw}` : ''}${exp}</div>
     ${nn ? `<div class="needle-line">Auf der Nadel jetzt: <strong>${nn.now} M</strong></div>` : ''}
     ${status ? `<div class="log-hint ${due ? 'due' : ''}">${status}</div>` : ''}
     ${ev.both && ev.kind !== 'kette' ? sidesHtml(st, ev) : `<div class="btn-row"><button class="btn primary big" data-c="shape-log">${icon('check')}<span>${evText(ev)}</span></button>
@@ -1906,7 +1927,12 @@ async function shapeMark(p, part, i) {
     ...(st.perSide ? { pass: st.pass, note: `${st.pass}. Seite` } : {}),
   });
   await save(p);
-  return `${rowWord(part)} ${row}: ${evText(ev)} ✓${took ? ` · Maschenzahl ${st.sh.before} M übernommen` : ''}`;
+  const nx = st.sh.events[i + 1];
+  const gap = nx ? nx.row - ev.row : 0;
+  const pv = st.sh.events[i - 1];
+  const changed = nx && pv && nx.kind === ev.kind && pv.kind === ev.kind && ev.kind !== 'kette' && ev.row - pv.row !== gap;
+  const nextTxt = nx && gap > 1 ? ` · jetzt ${gap - 1} ${rowWord(part, gap - 1 !== 1)} ohne${changed ? ` – ⚠ ab jetzt jede ${gap}. ${rowWord(part)}!` : ''}` : '';
+  return `${evText(ev)} ✓${nextTxt}${took ? ` · Maschenzahl ${st.sh.before} M übernommen` : ''}`;
 }
 
 // Haken wieder entfernen

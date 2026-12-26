@@ -834,3 +834,5 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .more-tools { display: flex; flex-wrap: wrap; gap: 8px; }
 .kp-size { margin-top: 8px; padding: 8px 12px; border-radius: var(--radius-s); background: var(--accent-light); font-size: 16px; font-weight: 700; }
 .kp-was .btn { margin-top: 8px; }
+.shape-gap { margin-top: 6px; font-size: 17px; }
+.shape-change { font-size: 17px; }

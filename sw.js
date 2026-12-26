@@ -1,5 +1,5 @@
 // Offline-Speicher der App. Bei jeder Änderung an der App VERSION erhöhen.
-const VERSION = 'stricken-v47';
+const VERSION = 'stricken-v48';
 const FILES = [
   './',
   './index.html',

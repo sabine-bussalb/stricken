@@ -1069,6 +1069,7 @@ function renderKnit(p) {
           if (res) { save(p); renderCounter(); }
         } else if (r === 'ablauf') { const t = cp.querySelector('.shape-card'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
         else if (r === 'pdf') await showInPdf(s);
+        else if (r === 'fix' && (await fixTextDialog(p, s))) { await save(p); toast(`Schritt ${part.steps.indexOf(s) + 1} korrigiert · die App rechnet jetzt mit deinem Text`); renderCounter(); }
         break;
       }
       case 'stitches': if (await stitchDialog(p, part)) renderCounter(); break;
@@ -2844,10 +2845,13 @@ function stepViewDialog(p, part, s) {
       <div class="sv-text">${esc(text)}</div>
       ${info.length ? `<ul class="sv-info">${info.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}
       ${orig ? `<details class="share-help"><summary>Originaltext aus der Anleitung (alle Größen)</summary><p>${esc(orig)}</p></details>` : ''}
-      ${ins || hasAblauf ? `<div class="stack sv-btns">
+      ${s.src && s.src.fixed ? `<div class="log-hint ok">Von dir korrigiert</div>` : ''}
+      ${s.src && s.src.fixed && s.src.orig ? `<details class="share-help"><summary>Vorher gelesen</summary><p>${esc(s.src.orig)}</p></details>` : ''}
+      ${`<div class="stack sv-btns">
         ${hasAblauf ? `<button type="button" class="btn big" data-v="ablauf">${icon('next')}<span>Weiterstricken (Ablauf)</span></button>` : ''}
+        <button type="button" class="btn big" data-v="fix">${icon('edit')}<span>Text korrigieren</span></button>
         ${ins ? `<button type="button" class="btn big" data-v="pdf">${icon('pdf')}<span>In der PDF zeigen${src.page ? ` (Seite ${src.page})` : ''}</span></button>` : ''}
-      </div>` : ''}`,
+      </div>`}`,
     actions: [
       { label: 'Bearbeiten', kind: 'left', value: 'edit' },
       { label: 'Schließen', value: null },

@@ -193,6 +193,17 @@ for (const [t, i, n, exp] of APPLY) { const got = applySize(t, i, n); check(got 
   const d = findRef('Wie das Rückenteil str., für den Halsausschnitt jedoch nach 61 cm die mittleren 31 M abk.');
   check(d === null, '„Wie das Rückenteil str.“ ist kein Verweis auf einen einzelnen Schritt', null, d);
 }
-const total = CASES.length + SIZES.length + APPLY.length + 16 + 8;
+{
+  // „in jeder 8. R“: erste Zunahme in Reihe 8, nicht in Reihe 1
+  const rows = (txt, size = 1) => { const sh = parseShaping({ patternSize: size }, { title: '', desc: txt }); return sh && sh.events ? sh.events.map((ev) => ev.row).join() : null; };
+  const a = rows('Für die Ärmelschräge beids. in jeder 8. R 16x 1 M (in jeder 8. R 10x 1 M, in jeder 6. R 8x 1 M - in jeder 6. R 20x 1 M) zun. = 117 M.', 1);
+  check(a === '8,16,24,32,40,48,56,64,72,80,86,92,98,104,110,116,122,128', 'Ärmelschräge 2. Größe: erste Zunahme in Reihe 8, ab der 11. jede 6. Reihe', '8,…,80,86,…,128', a);
+  const b = rows('Für die Ärmelschräge beids. in jeder 8. R 12x 1 M, in jeder 6. R 6x 1 M zun. = 117 M.');
+  check(b === '8,16,24,32,40,48,56,64,72,80,88,96,102,108,114,120,126,132', 'Korrigierter Ärmel: 12x jede 8. R, dann 6x jede 6. R', '8,…,96,102,…,132', b);
+  const c = rows('Für die Armkugel beids. 1x 4 M abk., dann in jeder 2. R 2x 1 M abn.');
+  check(c && c.startsWith('1,'), 'Abketten am Anfang eines Schritts bleibt in Reihe 1', '1,…', c);
+}
+
+const total = CASES.length + SIZES.length + APPLY.length + 16 + 8 + 3;
 console.log(bad ? `${bad} von ${total} Prüfungen falsch` : `Alle ${total} Prüfungen richtig`);
 process.exit(bad ? 1 : 0);

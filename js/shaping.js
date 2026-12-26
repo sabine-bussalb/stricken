@@ -171,7 +171,8 @@ export function parseShaping(p, st) {
         events.push({ row: a + 1, kind: 'kette', count: g.count, both: false, g: gi });
         events.push({ row: a + 2, kind: 'kette', count: g.count, both: false, g: gi });
       } else {
-        pos = pos < 0 ? 0 : pos + step;
+        // „in jeder 8. R“ am Anfang eines Schritts: erst 7 Reihen stricken, in der 8. Reihe zu-/abnehmen
+        pos = pos < 0 ? (g.kind !== 'kette' && g.every && g.every > 1 ? g.every - 1 : 0) : pos + step;
         sideA = -1;
         events.push({ row: pos + 1, kind: g.kind, count: g.count, both: g.both && g.kind !== 'kette', g: gi });
       }

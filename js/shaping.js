@@ -110,7 +110,12 @@ export function parseShaping(p, st) {
   }
   // Übrige Klammern: Erklärungen („(= 2 M re zus.)“) weglassen; Klammern mit Zahlen sind verdächtig
   for (const m of text.matchAll(/\(([^)]*)\)/g)) {
-    if (/\d/.test(m[1]) && !/^\s*=/.test(m[1])) return { unsure: `Die Angabe „(${m[1].trim()})“ versteht die App nicht.` };
+    if (/\d/.test(m[1]) && !/^\s*=/.test(m[1])) {
+      const looksSize = /\d+\s*[x×]/i.test(m[1]) || /\bR\b|Reihe/i.test(m[1]);
+      return { unsure: looksSize
+        ? `Die Angabe „(${m[1].trim()})“ sieht aus wie eine andere Größe, aber die Anzahl der Größen passt nicht. Vielleicht ist beim Korrigieren eine Größe verloren gegangen. Am einfachsten: Lass nur den Text für deine Größe stehen, ganz ohne Klammern.`
+        : `Die Angabe „(${m[1].trim()})“ versteht die App nicht.` };
+    }
   }
   text = text.replace(/\([^)]*\)/g, ' ');
   if (!/\d+\s*[x×]?\s*\d*\s*m(?:aschen)?\b/i.test(text) || !/(abk|abn|zun|aufn)/i.test(text)) return null;

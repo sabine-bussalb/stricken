@@ -1190,7 +1190,7 @@ function renderPlan(p) {
           <div class="step-main" data-sview="${s.id}">
             ${cls === 'current' ? '<span class="here">Hier bist du</span>' : ''}
             <h3>${esc(s.title)}</h3>
-            ${s.desc ? `<p>${esc(s.desc)}</p>` : ''}
+            ${s.desc && s.desc.trim() !== (s.title || '').trim() ? `<p>${esc(s.desc)}</p>` : ''}
             ${s.reminder ? `<span class="rem-chip">${icon('bell')}<span>${reminderLabel(p, s.reminder)}</span></span>` : ''}
             ${sideChip}
             ${stitchChipHtml(p, part, s)}

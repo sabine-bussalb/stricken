@@ -382,13 +382,10 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .reminder-card.reached .btn { margin-top: 12px; width: 100%; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(155, 31, 71, .55); } 100% { box-shadow: 0 0 0 22px rgba(155, 31, 71, 0); } }
 
-.step-now { padding: 12px 16px; }
-.step-now .here, .step .here, .kp-current .here {
+.step .here, .kp-current .here {
   display: inline-block; font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: .06em;
   color: var(--accent); background: var(--accent-light); padding: 2px 10px; border-radius: 999px;
 }
-.step-now-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
-.step-now-row strong { flex: 1; font-size: 18px; }
 
 /* ---------- Fahrplan ---------- */
 .plan-layout {
@@ -577,7 +574,6 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
   .btn-huge { min-height: 88px; font-size: 28px; }
   .rem-remaining { font-size: 26px; }
   .knit-screen .topbar .topbar-title, .plan-screen .topbar .topbar-title { flex-basis: auto; }
-  .step-now-row { flex-direction: column; align-items: stretch; }
 }
 
 /* ---------- Ablauf aus der Anleitung ---------- */
@@ -686,18 +682,13 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .tally-target-row input { width: 130px; font-size: 22px; font-weight: 800; text-align: center; }
 .tally-target-row > span { font-weight: 800; color: var(--muted); }
 .tally-target .chips { margin-top: 8px; }
-.tally-reset { width: 100%; margin-top: 6px; }
 @media (max-width: 640px) {
   .tally-sum strong { font-size: 80px; }
   .tally-plus { min-height: 130px; font-size: 48px; }
 }
 
-.plan-tally { margin: 0 0 18px; }
 
 .tally-zero { display: flex; justify-content: center; margin: 2px 0 10px; }
-.step-done-btn { margin-top: 12px; min-height: 52px; border: 2px solid var(--accent); color: var(--accent); font-size: 17px; }
-.step-done-btn .ic { stroke-width: 3; }
-.step-done-btn:active { background: var(--accent-light); }
 
 .stitch-chip { background: var(--accent-light); color: var(--accent-dark); font-variant-numeric: tabular-nums; }
 .stitch-chip .ic { color: var(--accent); }
@@ -707,8 +698,6 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .height-chip { flex-wrap: wrap; row-gap: 4px; }
 .height-chip small { font-weight: 600; color: var(--muted); }
 .height-chip .ic { color: var(--accent); }
-.height-remind { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; min-height: 32px; padding: 0 10px; border: 1.5px solid var(--accent); border-radius: 999px; background: #fff; color: var(--accent); font-weight: 800; font-size: 13px; cursor: pointer; }
-.height-remind .ic { width: 15px; height: 15px; }
 .step-main .rem-chip { margin-right: 6px; }
 
 /* Schritt lesen */
@@ -729,7 +718,6 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .needle-line strong { font-size: 22px; }
 #shape-now { position: sticky; top: -8px; z-index: 2; padding-top: 8px; background: var(--bg); }
 
-.pass2-btn { margin-top: 10px; min-height: 52px; font-size: 18px; }
 
 /* ---------- Nachmessen & Vorwarnung ---------- */
 .height-card { padding: 14px 16px; }
@@ -787,7 +775,7 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .ks-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
 .ks-title { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .kp-h { font-size: 14px; color: var(--muted); }
-.kp-h small, .kp-hline small, .hc-cm small { font-size: .85em; color: var(--muted); font-weight: 600; }
+.kp-h small, .hc-cm small { font-size: .85em; color: var(--muted); font-weight: 600; }
 .ks.done .ks-n { background: var(--accent); border-color: var(--accent); color: #fff; }
 .ks.done .ks-title { color: var(--muted); text-decoration: line-through; text-decoration-color: rgba(110, 95, 99, .5); -webkit-line-clamp: 1; }
 .ks.more .ks-t { color: var(--muted); font-weight: 700; font-size: 15px; }
@@ -797,14 +785,10 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
   box-shadow: 0 0 0 3px var(--accent-light); background: #fff;
 }
 .kp-title { display: block; width: 100%; margin-top: 8px; padding: 0; border: 0; background: none; text-align: left; font: inherit; font-size: 20px; font-weight: 800; line-height: 1.3; color: inherit; cursor: pointer; }
-.kp-desc { margin: 6px 0 0; white-space: pre-wrap; }
-.kp-hline { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 17px; font-weight: 700; }
-.kp-hline .ic { flex: none; color: var(--accent); width: 20px; height: 20px; margin-top: 2px; }
 .kp-dist { font-size: 26px; font-weight: 900; color: var(--accent); margin-top: 6px; }
 .kp-ref { margin-top: 12px; padding: 10px 12px; border-left: 4px solid var(--accent); background: var(--sand); border-radius: 0 var(--radius-s) var(--radius-s) 0; }
 .kp-ref p { margin: 6px 0 0; white-space: pre-wrap; }
 .kp-ref-head { font-weight: 800; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-.kp-ref-note { font-size: 15px; color: var(--muted); }
 .kp-current .card { margin-top: 12px; box-shadow: none; }
 .kp-done { width: 100%; margin-top: 12px; }
 .kp-current .hc-cm { white-space: normal; }
@@ -814,10 +798,6 @@ button.instr-main:active { background: var(--sand); border-radius: var(--radius-
 .kp-orig-btns .btn { background: rgba(255, 255, 255, .7); }
 .kp-was { margin-top: 8px; font-size: 15px; color: var(--muted); }
 .kp-was summary { cursor: pointer; font-weight: 700; }
-.kp-app { margin-top: 12px; padding: 10px 12px; border: 1.5px dashed var(--line); border-radius: var(--radius-s); }
-.kp-app ul { margin: 6px 0 0; padding-left: 20px; }
-.kp-app li + li { margin-top: 4px; }
-.kp-warn { color: #8A5A00; font-weight: 700; }
 .kp-sub { margin-top: 12px; }
 .kp-note { margin: 6px 0 0; font-size: 15px; color: var(--muted); }
 .kp-copy { margin-top: 10px; height: auto; min-height: 44px; padding: 8px 14px; text-align: left; }
